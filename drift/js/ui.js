@@ -6,8 +6,8 @@ import { TRACKS } from './tracks.js';
 import { Vehicle } from './vehicle.js';
 import { ensureCarState, persist, resetSave } from './save.js';
 
-// Tallin suoritusarvot ajetaan oikealla fysiikalla, ei kaavalla: kiihdytysaika ja
-// huippunopeus vastaavat siis täsmälleen sitä mitä radalla tapahtuu.
+// Tallin suoritusarvot simuloidaan tasaisella pinnalla kisarenkailla.
+// Radan pinta, kaltevuus ja pelaajan ajotapa muuttavat toteutuvia lukemia.
 const FLAT_WORLD = { sample: () => ({ grip: 1, onRoad: true, height: 0, dist: 0, slopeX: 0, slopeZ: 0, prog: 0 }) };
 const perfCache = new Map();
 
@@ -17,6 +17,7 @@ function measurePerformance(spec) {
   if (hit) return hit;
   const v = new Vehicle(spec);
   v.reset(0, 0, 0);
+  v.tireMode = 'grip';
   const input = { steer: 0, throttle: 1, brake: 0, handbrake: false, clutch: 0, assist: 0, autoGear: true, steerBoost: 0 };
   const dt = 1 / 50;
   let t = 0, t100 = null, top = 0;
@@ -27,13 +28,14 @@ function measurePerformance(spec) {
     if (v.speedKmh > top) top = v.speedKmh;
   }
   const out = { zeroToHundred: t100, topSpeed: top };
+  if (perfCache.size > 48) perfCache.clear();
   perfCache.set(key, out);
   return out;
 }
 
 const BODY_COLORS = ['#d94f4f', '#f2f2f2', '#f6d34a', '#2f6fd0', '#3fd0c8', '#8ad14a', '#ff6a2b',
   '#1a1c22', '#8e44ad', '#ff87c3', '#5c6672', '#00d0ff'];
-const RIM_COLORS = ['#c8ccd4', '#1c1e24', '#c9a227', '#b06a3a', '#3fd0c8', '#ff2e63'];
+const RIM_COLORS = ['#c8ccd4', '#1c1e24', '#c9a227', '#b06a3a', '#3fd0c8', '#ed5139'];
 
 const fmt = (n) => Math.round(n).toLocaleString('fi-FI');
 
@@ -63,12 +65,12 @@ function trackMapSvg(def) {
     for (let k = 0; k < 7; k++) {
       const x = 14 + k * 23.7;
       lines.push(`<line x1="${x.toFixed(1)}" y1="6" x2="${x.toFixed(1)}" y2="106"
-        stroke="${k % 3 === 0 ? '#ff2e63' : 'rgba(255,255,255,0.22)'}" stroke-width="${k % 3 === 0 ? 2.4 : 1.2}"/>`);
+        stroke="${k % 3 === 0 ? '#ed5139' : 'rgba(255,255,255,0.22)'}" stroke-width="${k % 3 === 0 ? 2.4 : 1.2}"/>`);
     }
     for (let k = 0; k < 5; k++) {
       const y = 12 + k * 22;
       lines.push(`<line x1="8" y1="${y.toFixed(1)}" x2="162" y2="${y.toFixed(1)}"
-        stroke="${k % 2 === 0 ? '#ff2e63' : 'rgba(255,255,255,0.22)'}" stroke-width="${k % 2 === 0 ? 2.4 : 1.2}"/>`);
+        stroke="${k % 2 === 0 ? '#ed5139' : 'rgba(255,255,255,0.22)'}" stroke-width="${k % 2 === 0 ? 2.4 : 1.2}"/>`);
     }
     return `<svg viewBox="0 0 170 112" preserveAspectRatio="xMidYMid meet">${lines.join('')}
       <circle cx="85" cy="56" r="3.6" fill="#2ee6a8"/></svg>`;
@@ -97,7 +99,7 @@ function trackMapSvg(def) {
   const start = pts[0];
   return `<svg viewBox="0 0 170 112" preserveAspectRatio="xMidYMid meet">
     <path d="${d}" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="${d}" fill="none" stroke="#ff2e63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${d}" fill="none" stroke="#ed5139" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
     <circle cx="${(start[0] * scale + ox).toFixed(1)}" cy="${(start[1] * scale + oy).toFixed(1)}" r="3.4" fill="#2ee6a8"/>
   </svg>`;
 }
@@ -122,15 +124,15 @@ export class UI {
     document.querySelectorAll('[data-go]').forEach((b) => {
       b.addEventListener('click', () => { this.game.audio.uiClick(); this.show(b.dataset.go); });
     });
-    document.querySelectorAll('.garage-tabs .tab').forEach((b) => {
+    document.querySelectorAll('[data-garage-tab]').forEach((b) => {
       b.addEventListener('click', () => {
-        this.tab = b.dataset.tab;
-        document.querySelectorAll('.garage-tabs .tab').forEach((t) => t.classList.toggle('active', t === b));
-        for (const name of ['stats', 'upgrades', 'tune', 'paint']) {
-          this.el('tab' + name[0].toUpperCase() + name.slice(1)).classList.toggle('hidden', name !== this.tab);
-        }
+        this.tab = b.dataset.garageTab;
         this.game.audio.uiClick();
+        this.show('garage');
       });
+    });
+    document.querySelectorAll('.garage-tabs .tab').forEach((b) => {
+      b.addEventListener('click', () => { this.selectTab(b.dataset.tab); this.game.audio.uiClick(); });
     });
     this.el('btnResume').addEventListener('click', () => this.game.resume());
     this.el('btnRestart').addEventListener('click', () => this.game.restartRun());
@@ -138,6 +140,24 @@ export class UI {
     this.el('btnAgain').addEventListener('click', () => this.game.startRun(this.game.lastTrackId));
     this.el('btnToGarage').addEventListener('click', () => this.show('garage'));
     this.el('btnToMenu').addEventListener('click', () => this.show('main'));
+    document.querySelectorAll('[data-run-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        this.state.settings.runMode = button.dataset.runMode;
+        persist(this.state);
+        this.buildTracks();
+      });
+    });
+  }
+
+  selectTab(name) {
+    this.tab = name;
+    document.querySelectorAll('.garage-tabs .tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === name);
+      b.setAttribute('aria-pressed', String(b.dataset.tab === name));
+    });
+    for (const tab of ['stats', 'upgrades', 'tune', 'paint']) {
+      this.el('tab' + tab[0].toUpperCase() + tab.slice(1)).classList.toggle('hidden', tab !== name);
+    }
   }
 
   show(name) {
@@ -150,7 +170,7 @@ export class UI {
     this.el('touch').classList.toggle('hidden', !(name === 'none' && this.game.touchMode));
     if (name === 'main') this.buildMain();
     if (name === 'tracks') this.buildTracks();
-    if (name === 'garage') { this.garageCar = this.state.current; this.buildGarage(); }
+    if (name === 'garage') { this.garageCar = this.state.current; this.buildGarage(); this.selectTab(this.tab); }
     if (name === 'settings') this.buildSettings();
     this.refreshMoney();
     this.game.onScreenChange(name);
@@ -171,14 +191,30 @@ export class UI {
       <div><b>x${(s.bestCombo || 1).toFixed(1)}</b>PARAS KERROIN</div>
       <div><b>${this.state.owned.length}/${CARS.length}</b>AUTOA</div>`;
     const car = CAR_BY_ID[this.state.current];
+    const cs = ensureCarState(this.state, car.id);
+    const spec = buildSpec(car.id, cs.upgrades, cs.tune);
+    this.el('mainCarName').textContent = car.name;
+    this.el('mainCarClass').textContent = car.tier + ' / RWD';
+    this.el('mainCarSpec').textContent = spec.peakPowerHp + ' hv  /  ' + Math.round(spec.mass) + ' kg';
+    const next = CARS.filter((c) => !this.state.owned.includes(c.id)).sort((a,b) => a.price-b.price)[0];
+    this.el('careerProgress').innerHTML = next
+      ? `<span>SEURAAVA AUTO</span><strong>${next.name}</strong><progress aria-label="Säästöt seuraavaan autoon" value="${next.price === 0 ? 1 : Math.min(this.state.money,next.price)}" max="${Math.max(1,next.price)}"></progress><span>${this.state.money >= next.price ? 'Saatavilla tallista' : fmt(next.price-this.state.money) + ' cr puuttuu'} · ${fmt(next.price)} cr</span>`
+      : '<span>KOKO TALLI AVATTU</span><strong>Seuraavaksi oma rataennätys.</strong>';
     this.el('carLabel').textContent = car ? `Valittuna: ${car.name}` : '';
   }
 
   buildTracks() {
+    const practice = this.state.settings.runMode !== 'challenge';
+    document.querySelectorAll('[data-run-mode]').forEach((button) => button.setAttribute('aria-pressed',
+      String(button.dataset.runMode === (practice ? 'practice' : 'challenge'))));
+    this.el('runModeHint').textContent = practice
+      ? 'Harjoittele rauhassa. Ei aikarajaa, pisteet ja krediitit kertyvät normaalisti.'
+      : 'Aja rataennätystä aikarajalla tai vuoristolaskussa. Avoimet alueet ovat vapaita myös tässä tilassa.';
     const list = this.el('trackList');
     list.innerHTML = '';
-    for (const def of TRACKS) {
-      const rec = this.state.records[def.id];
+    const ordered = [...TRACKS].sort((a,b) => (a.difficulty-b.difficulty) || (a.kind === 'city' ? 1 : b.kind === 'city' ? -1 : 0));
+    for (const def of ordered) {
+      const rec = this.state.records[practice ? def.id + ':practice' : def.id];
       const card = document.createElement('button');
       card.className = 'track-card';
       card.innerHTML = `
@@ -188,7 +224,7 @@ export class UI {
           <p>${def.blurb}</p>
           <div class="track-meta">
             <span>VAIKEUS <span class="diff">${[1, 2, 3].map((i) => `<i class="${i <= def.difficulty ? 'on' : ''}"></i>`).join('')}</span></span>
-            <span>${def.mode === 'lap' ? `AIKA <b>${def.time}s</b>` : def.mode === 'sprint' ? 'LASKU <b>A&rarr;B</b>' : 'VAPAA <b>&#8734;</b>'}</span>
+            <span>${practice ? 'VAPAA <b>&#8734;</b>' : def.mode === 'lap' ? `AIKA <b>${def.time}s</b>` : def.mode === 'sprint' ? 'LASKU <b>A&rarr;B</b>' : 'VAPAA <b>&#8734;</b>'}</span>
             <span>ENNÄTYS <b>${rec ? fmt(rec.best) : '-'}</b></span>
           </div>
         </div>`;
@@ -206,17 +242,18 @@ export class UI {
       const owned = this.state.owned.includes(car.id);
       const b = document.createElement('button');
       b.className = 'car-item' + (car.id === this.garageCar ? ' sel' : '');
+      b.setAttribute('aria-pressed', String(car.id === this.garageCar));
       b.innerHTML = `<span class="cname">${car.name}</span>
-        <span class="cmeta ${owned ? '' : 'locked'}">${owned ? car.tier : '&euro; ' + fmt(car.price)}</span>`;
+        <span class="cmeta ${owned ? '' : 'locked'}">${owned ? car.tier : 'cr ' + fmt(car.price)}</span>`;
       b.addEventListener('click', () => {
         this.garageCar = car.id;
         this.game.audio.uiClick();
         this.buildGarage();
-        this.game.showroomCar(car.id);
       });
       picker.appendChild(b);
     }
     this.renderGarageDetail();
+    this.selectTab(this.tab);
     this.game.showroomCar(this.garageCar);
   }
 
@@ -240,7 +277,7 @@ export class UI {
       const afford = this.state.money >= car.price;
       buy.className = 'big' + (afford ? '' : ' ghost');
       buy.disabled = !afford;
-      buy.innerHTML = `<span>OSTA &euro; ${fmt(car.price)}</span>`;
+      buy.innerHTML = `<span>OSTA cr ${fmt(car.price)}</span>`;
       buy.addEventListener('click', () => {
         if (this.state.money < car.price) return;
         this.state.money -= car.price;
@@ -288,6 +325,7 @@ export class UI {
         <div class="spec"><small>OHJAUSKULMA</small><b>${Math.round(spec.maxSteerDeg)}&deg;</b></div>
         <div class="spec"><small>PAINOJAKAUMA</small><b>${Math.round(spec.cgToRear / spec.wheelbase * 100)}/${Math.round(spec.cgToFront / spec.wheelbase * 100)}</b></div>
       </div>
+      <p class="performance-note">Nopeus ja 0–100: tasainen asfaltti, kisarenkaat.</p>
       ${Object.keys(labels).map((k) => `
         <div class="bar-row">
           <span>${labels[k]}</span>
@@ -316,7 +354,7 @@ export class UI {
           <div class="up-desc">${u.desc}</div>
           <div class="pips">${Array.from({ length: u.max }, (_, i) => `<i class="${i < level ? 'on' : ''}"></i>`).join('')}</div>
         </div>
-        <button class="buy ${cost === null ? 'max' : afford ? '' : 'no'}">${cost === null ? 'TÄYNNÄ' : '&euro; ' + fmt(cost)}</button>`;
+        <button class="buy ${cost === null ? 'max' : afford ? '' : 'no'}">${cost === null ? 'TÄYNNÄ' : 'cr ' + fmt(cost)}</button>`;
       row.querySelector('button').addEventListener('click', () => {
         if (cost === null || !afford) return;
         this.state.money -= cost;
@@ -347,16 +385,20 @@ export class UI {
       { key: 'rollBalance', label: 'Kallistusjako', min: 0.3, max: 0.75, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' },
       { key: 'finalDrive', label: 'Perävälitys', min: 0.8, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) + 'x' },
       { key: 'lsdLock', label: 'Lukkoprosentti', min: 0, max: 0.95, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', need: 'lsd' },
-      { key: 'camber', label: 'Camber', min: 0, max: 4, step: 0.1, fmt: (v) => '-' + v.toFixed(1) + '°', need: 'suspension' },
-      { key: 'rideHeight', label: 'Maavara', min: 0, max: 1, step: 0.05, fmt: (v) => (v < 0.34 ? 'matala' : v > 0.66 ? 'korkea' : 'vakio'), need: 'suspension' },
+      { key: 'camberFront', label: 'Camber edessä', min: 0, max: 5, step: 0.1, fmt: (v) => '−' + v.toFixed(1) + '°' },
+      { key: 'camberRear', label: 'Camber takana', min: 0, max: 5, step: 0.1, fmt: (v) => '−' + v.toFixed(1) + '°' },
+      { key: 'offsetFront', label: 'Levitys edessä', min: 0, max: 0.06, step: 0.005, fmt: (v) => Math.round(v * 1000) + ' mm' },
+      { key: 'offsetRear', label: 'Levitys takana', min: 0, max: 0.06, step: 0.005, fmt: (v) => Math.round(v * 1000) + ' mm' },
+      { key: 'rideHeightFront', label: 'Korkeus edessä', min: 0, max: 1, step: 0.05, fmt: (v) => Math.round((v - .5) * 140) + ' mm' },
+      { key: 'rideHeightRear', label: 'Korkeus takana', min: 0, max: 1, step: 0.05, fmt: (v) => Math.round((v - .5) * 140) + ' mm' },
       { key: 'powerLimit', label: 'Tehonrajoitin', min: 0.5, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' }
     ];
     body.innerHTML = rows.map((r) => {
       const locked = r.need && !(cs.upgrades[r.need] > 0);
       const v = cs.tune[r.key];
       return `<div class="tune-row">
-        <label>${r.label}${locked ? ' <span class="locked">&#128274;</span>' : ''}</label>
-        <input type="range" data-key="${r.key}" min="${r.min}" max="${r.max}" step="${r.step}" value="${v}" ${locked ? 'disabled' : ''}>
+        <label for="tune-${r.key}">${r.label}${locked ? ' <span class="locked">&#128274;</span>' : ''}</label>
+        <input type="range" id="tune-${r.key}" data-key="${r.key}" min="${r.min}" max="${r.max}" step="${r.step}" value="${v}" ${locked ? 'disabled' : ''}>
         <output data-out="${r.key}">${r.fmt ? r.fmt(v) : Math.round(v) + (r.unit || '')}</output>
       </div>`;
     }).join('') + `
@@ -386,8 +428,12 @@ export class UI {
         cs.tune[r.key] = v;
         body.querySelector(`[data-out="${r.key}"]`).textContent = r.fmt ? r.fmt(v) : Math.round(v) + (r.unit || '');
         persist(this.state);
-        this.renderStats(buildSpec(car.id, cs.upgrades, cs.tune), car);
+        clearTimeout(this.stanceTimer);
+        this.stanceTimer = setTimeout(() => { if (this.screen === 'garage') this.game.showroomCar(this.garageCar); }, 60);
       });
+    });
+    body.querySelectorAll('input[type=range]').forEach((inp) => {
+      inp.addEventListener('change', () => this.renderStats(buildSpec(car.id, cs.upgrades, cs.tune), car));
     });
     body.querySelectorAll('[data-toggle]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -407,6 +453,7 @@ export class UI {
       cs.tune.steerAngle = car.maxSteer + 6 * (cs.upgrades.angle || 0);
       persist(this.state);
       this.renderGarageDetail();
+      this.game.showroomCar(this.garageCar);
     });
   }
 
@@ -419,10 +466,12 @@ export class UI {
     body.innerHTML = `
       <div class="paint-label">KORIN VÄRI</div>
       <div class="swatches" data-role="body">${BODY_COLORS.map((c) =>
-        `<button class="swatch ${cs.paint.body === c ? 'sel' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}</div>
+        `<button class="swatch ${cs.paint.body === c ? 'sel' : ''}" aria-label="Väri ${c}" data-color="${c}" style="background:${c}"></button>`).join('')}</div>
       <div class="paint-label">VANTEET</div>
       <div class="swatches" data-role="rim">${RIM_COLORS.map((c) =>
-        `<button class="swatch ${cs.paint.rim === c ? 'sel' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}</div>
+        `<button class="swatch ${cs.paint.rim === c ? 'sel' : ''}" aria-label="Väri ${c}" data-color="${c}" style="background:${c}"></button>`).join('')}</div>
+      <div class="paint-label">VANNEMALLI</div>
+      <div class="finish-toggle">${[['six','6-PUOLAINEN'],['five','5-PUOLAINEN'],['mesh','MESH']].map(([id,label]) => `<button data-wheel="${id}" class="${(cs.paint.wheelStyle || 'six') === id ? 'sel' : ''}">${label}</button>`).join('')}</div>
       <div class="paint-label">PINTA</div>
       <div class="finish-toggle">
         <button data-finish="gloss" class="${cs.paint.finish !== 'matte' ? 'sel' : ''}">KIILTÄVÄ</button>
@@ -435,6 +484,12 @@ export class UI {
         persist(this.state);
         this.renderPaint(car, cs);
         this.game.showroomCar(this.garageCar);
+      });
+    });
+    body.querySelectorAll('[data-wheel]').forEach((b) => {
+      b.addEventListener('click', () => {
+        cs.paint.wheelStyle = b.dataset.wheel; persist(this.state);
+        this.renderPaint(car, cs); this.game.showroomCar(this.garageCar);
       });
     });
     body.querySelectorAll('[data-finish]').forEach((b) => {

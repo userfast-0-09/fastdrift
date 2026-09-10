@@ -1,0 +1,11 @@
+{
+  "name": "fastdrift",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "sync": "node scripts/sync-mirror.mjs"
+  },
+  "engines": { "node": ">=22" }
+}

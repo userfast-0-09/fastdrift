@@ -78,6 +78,20 @@ function buildTube(rings, classify) {
 }
 
 const SHAPES = {
+  hatch: {
+    body: [[0, .91, .94], [.04, 1, 1], [.18, 1, 1], [.38, 1, 1], [.60, 1, 1],
+      [.73, 1, .96], [.88, .98, .88], [.97, .93, .80], [1, .92, .78]],
+    cabin: [.10, .72], roof: [.27, .57], cabinW: .82,
+    flare: .035, sill: .39, wing: 'lip', light: 'popup', tail: 'split',
+    grille: { w: .73, h: .21, y: .45 }
+  },
+  street: {
+    body: [[0, .9, .85], [.06, .99, .97], [.2, 1, 1], [.36, 1, 1], [.56, 1, 1],
+      [.71, .99, .93], [.85, .97, .82], [.96, .91, .74], [1, .87, .68]],
+    cabin: [.19, .73], roof: [.32, .59], cabinW: .83,
+    flare: .075, sill: .30, wing: 'ducktail', light: 'slim', tail: 'split',
+    grille: { w: .68, h: .30, y: .42 }
+  },
   // body: [t, leveyskerroin, helmalinjan korkeuskerroin]; t = 0 perä, 1 keula.
   // flare = lokasuojien pullistuma, sill = tumman helman yläraja helmalinjasta.
   coupe: {
@@ -196,14 +210,18 @@ export function buildCar(spec, paint = {}) {
   const zOff = (k * (L / 2 - spec.cgToRear) - (L / 2 - spec.cgToFront)) / (1 + k);
   const shell = new THREE.Group();
   shell.position.z = zOff;
+  const stanceFront = (spec.tune.rideHeightFront - 0.5) * 0.14;
+  const stanceRear = (spec.tune.rideHeightRear - 0.5) * 0.14;
+  shell.position.y = (stanceFront + stanceRear) / 2;
+  shell.rotation.x = (stanceRear - stanceFront) / spec.wheelbase;
   group.add(shell);
 
   const matte = paint.finish === 'matte';
   const paintMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(paint.body || spec.body.color),
     metalness: matte ? 0.25 : 0.55,
-    roughness: matte ? 0.62 : 0.16,
-    envMapIntensity: matte ? 0.9 : 2.1
+    roughness: matte ? 0.62 : 0.24,
+    envMapIntensity: matte ? 0.9 : 1.45
   });
   const glassMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(0x121722), metalness: 0.4, roughness: 0.05,
@@ -330,7 +348,12 @@ export function buildCar(spec, paint = {}) {
     };
 
     // --- valot -------------------------------------------------------------
-    if (shape.light === 'quad') {
+    if (shape.light === 'popup') {
+      for (const sx of [-1, 1]) {
+        put(new THREE.BoxGeometry(.34, .17, .3), paintMat, sx * noseW * .60, noseTop + .045, L / 2 - .36, [-.10, 0, 0]);
+        put(new THREE.BoxGeometry(.27, .115, .015), headMat, sx * noseW * .60, noseTop + .06, L / 2 - .20);
+      }
+    } else if (shape.light === 'quad') {
       for (const sx of [-1, 1]) for (const dx of [0.34, 0.66]) {
         put(new THREE.BoxGeometry(noseW * 0.24, 0.10, 0.07), headMat,
           sx * noseW * dx, noseTop * 0.80, L / 2 + 0.01);
@@ -373,6 +396,15 @@ export function buildCar(spec, paint = {}) {
       put(new THREE.BoxGeometry(0.06, 0.10, L * 0.42), carbonMat, sx * W * 0.44, 0.185, -zOff * 0.5);
     }
     put(new THREE.BoxGeometry(tailW * 1.6, 0.16, 0.28), carbonMat, 0, 0.20, -L / 2 + 0.09, [-0.25, 0, 0]);
+    // Window pillars, door seams, handles and bumper plates add readable scale.
+    for (const sx of [-1, 1]) {
+      const pillarZ = -L / 2 + L * (shape.roof[0] + .10);
+      put(new THREE.BoxGeometry(.035, H * .30, .045), darkMat, sx * W * .415, beltline + H * .18, pillarZ, [0, 0, sx * -.11]);
+      put(new THREE.BoxGeometry(.015, .32, .012), darkMat, sx * W * .495, beltline * .75, pillarZ);
+      put(new THREE.BoxGeometry(.018, .025, .14), chromeMat, sx * W * .505, beltline * .92, pillarZ + .12);
+      if (spec.body.shape === 'hatch') put(new THREE.BoxGeometry(.016, .15, L * .91), darkMat, sx * W * .50, beltline * .39, -.04);
+    }
+    for (const end of [-1, 1]) put(new THREE.BoxGeometry(.34, .105, .018), chromeMat, 0, beltline * .46, end * (L / 2 + .045));
 
     // --- siipi -------------------------------------------------------------
     const deckY = bodyTopAt(0.04);
@@ -414,9 +446,9 @@ export function buildCar(spec, paint = {}) {
   const wheels = [];
   const tireW = shape.formula ? 0.38 : Math.max(0.22, W * 0.135);
   const tireGeo = new THREE.CylinderGeometry(R, R, tireW, 28);
-  const rimGeo = new THREE.CylinderGeometry(R * 0.74, R * 0.74, tireW * 0.92, 24);
+  const rimGeo = new THREE.TorusGeometry(R * 0.70, R * 0.035, 8, 32);
   const hubGeo = new THREE.CylinderGeometry(R * 0.22, R * 0.22, tireW * 0.98, 12);
-  const spokeGeo = new THREE.BoxGeometry(0.038, R * 1.34, 0.055);
+  const spokeGeo = new THREE.BoxGeometry(0.026, R * 0.64, paint.wheelStyle === 'mesh' ? 0.024 : 0.052);
   const discGeo = new THREE.CylinderGeometry(R * 0.62, R * 0.62, 0.028, 20);
   const caliperGeo = new THREE.BoxGeometry(0.07, 0.20, 0.11);
   extraGeos.push(tireGeo, rimGeo, hubGeo, spokeGeo, discGeo, caliperGeo);
@@ -431,7 +463,7 @@ export function buildCar(spec, paint = {}) {
       const pz = i < 2 ? spec.cgToFront : -spec.cgToRear;
       const arch = new THREE.Mesh(archGeo, darkMat);
       arch.rotation.set(0, Math.PI / 2, Math.PI * 0.04);
-      arch.position.set(sx * (spec.trackWidth / 2 + tireW * 0.42), R * 0.06, pz);
+      arch.position.set(sx * (spec.trackWidth / 2 + tireW * 0.42), R, pz);
       group.add(arch);
     }
   }
@@ -442,16 +474,23 @@ export function buildCar(spec, paint = {}) {
     const tire = new THREE.Mesh(tireGeo, tireMat);
     tire.rotation.z = Math.PI / 2;
     tire.castShadow = true;
-    const rim = new THREE.Mesh(rimGeo, rimMat);
-    rim.rotation.z = Math.PI / 2;
     const hub = new THREE.Mesh(hubGeo, rimMat);
     hub.rotation.z = Math.PI / 2;
-    spinner.add(tire, rim, hub);
-    // Kymmenen puolaa: nykyaikaisen vanteen tunnistaa tiheästä puolituksesta.
-    for (let s = 0; s < 10; s++) {
-      const spoke = new THREE.Mesh(spokeGeo, rimMat);
-      spoke.rotation.x = (s / 10) * Math.PI;
-      spinner.add(spoke);
+    spinner.add(tire, hub);
+    // Open spokes instead of a solid painted disc. Both sides remain complete.
+    const spokeCount = paint.wheelStyle === 'mesh' ? 16 : paint.wheelStyle === 'five' ? 5 : 6;
+    for (const side of [-1, 1]) {
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.rotation.y = Math.PI / 2;
+      rim.position.x = side * tireW * .505;
+      spinner.add(rim);
+      for (let s = 0; s < spokeCount; s++) {
+        const a = s / spokeCount * Math.PI * 2;
+        const spoke = new THREE.Mesh(spokeGeo, rimMat);
+        spoke.rotation.x = a;
+        spoke.position.set(side * tireW * .505, Math.cos(a) * R * .38, Math.sin(a) * R * .38);
+        spinner.add(spoke);
+      }
     }
     const disc = new THREE.Mesh(discGeo, discMat);
     disc.rotation.z = Math.PI / 2;
@@ -464,14 +503,27 @@ export function buildCar(spec, paint = {}) {
 
   group.userData = {
     paintMat, rimMat, tailMat, headMat, glassMat,
-    wheels, exhausts, beltline,
+    wheels, exhausts, beltline, shell,
     dispose() {
       for (const g of extraGeos) if (g && g.dispose) g.dispose();
       [paintMat, glassMat, darkMat, carbonMat, chromeMat, rimMat, tireMat,
         headMat, tailMat, discMat, caliperMat].forEach((m) => m.dispose());
     }
   };
+  applyWheelStance(group, spec);
   return group;
+}
+
+export function applyWheelStance(model, spec) {
+  for (let i = 0; i < 4; i++) {
+    const front = i < 2;
+    const side = i % 2 === 0 ? -1 : 1;
+    const offset = front ? spec.tune.offsetFront : spec.tune.offsetRear;
+    const camber = front ? spec.tune.camberFront : spec.tune.camberRear;
+    const p = model.userData.wheels[i].pivot;
+    p.position.set(side * (spec.trackWidth / 2 + offset), spec.wheelRadius, front ? spec.cgToFront : -spec.cgToRear);
+    p.rotation.z = side * camber * Math.PI / 180;
+  }
 }
 
 function smoothstep(x) {
@@ -491,7 +543,8 @@ export function syncCarModel(model, vehicle, dt) {
     const m = ud.wheels[i];
     // Jousen puristus näkyy pyörän pystysuuntaisena liikkeenä koriin nähden.
     const travel = (1 - w.compression) * 0.06;
-    m.pivot.position.set(w.px, spec.wheelRadius + travel, w.pz);
+    const offset = i < 2 ? spec.tune.offsetFront : spec.tune.offsetRear;
+    m.pivot.position.set(w.px + Math.sign(w.px) * offset, spec.wheelRadius + travel, w.pz);
     m.pivot.rotation.y = w.steer;
     m.spinner.rotation.x = w.spin;
   }

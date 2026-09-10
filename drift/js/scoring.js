@@ -44,11 +44,17 @@ export class DriftScorer {
     this.events.length = 0;
     const track = this.track;
     const speed = vehicle.speed;
-    const angle = vehicle.sideSlip;
+    const angle = vehicle.headingSlip ?? vehicle.sideSlip;
     const absAngle = Math.abs(angle);
     this.angle = angle;
     this.topSpeed = Math.max(this.topSpeed, vehicle.speedKmh);
     this.flashTimer = Math.max(0, this.flashTimer - dt);
+    // Resolve a collision before the grace timer can bank a chain in this frame.
+    if (vehicle.lastImpact > 0.02) {
+      if (this.pending > 0) this.wallHits++;
+      this.breakCombo('crash');
+      return this.events;
+    }
 
     const surf = track.sample(vehicle.x, vehicle.z);
     const onSurface = surf.grip > 0.55 || track.def.surface === 'snow';
@@ -128,10 +134,6 @@ export class DriftScorer {
       if (this.graceTimer > 1.35 || speed < 3) this.bank();
     }
 
-    if (vehicle.lastImpact > 0.02 && this.pending > 0) {
-      this.wallHits++;
-      this.breakCombo('crash');
-    }
     return this.events;
   }
 

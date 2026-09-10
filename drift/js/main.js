@@ -6,7 +6,10 @@ import { Vehicle } from './vehicle.js';
 import { createTrack, TRACK_BY_ID } from './tracks.js';
 import { DriftScorer } from './scoring.js';
 import { Effects } from './fx.js';
-import { buildCar, syncCarModel } from './carmodel.js';
+import { buildCar, syncCarModel, applyWheelStance } from './carmodel.js';
+import { buildGarage } from './garage.js';
+import { chaseTarget, dampFactor } from './camera.js';
+import { settleRunCredits } from './economy.js';
 import { Input } from './input.js';
 import { Minimap } from './minimap.js';
 import { GameAudio } from './audio.js';
@@ -20,7 +23,7 @@ const ENVIRONMENTS = {
     sun: [0.45, 0.72, 0.3], sunColor: 0xfff3dd, sunIntensity: 2.6,
     ambient: 0x9fb4cc, ambientIntensity: 0.85,
     fog: 0xb9cadd, fogDensity: 0.0024, exposure: 1.0,
-    look: { tint: 0xfff8ee, vignette: 0.5, saturation: 1.12, contrast: 1.09 }
+    look: { tint: 0xfff8ee, vignette: 0.25, saturation: 0.96, contrast: 1.04 }
   },
   dusk: {
     top: '#1d2450', horizon: '#f2865a', ground: '#241d22',
@@ -48,7 +51,7 @@ const ENVIRONMENTS = {
     sun: [0.35, 0.85, 0.4], sunColor: 0xffffff, sunIntensity: 3.4,
     ambient: 0x7d879b, ambientIntensity: 2.2,
     fog: 0x07080b, fogDensity: 0.009, exposure: 1.15,
-    look: { tint: 0xffffff, vignette: 0.68, saturation: 1.06, contrast: 1.04 }
+    look: { tint: 0xffffff, vignette: 0.30, saturation: 0.96, contrast: 1.03 }
   }
 };
 
@@ -108,7 +111,7 @@ function skyCanvas(env) {
   return c;
 }
 
-class Game {
+export class Game {
   constructor() {
     this.state = loadSave();
     this.canvas = document.getElementById('scene');
@@ -145,6 +148,11 @@ class Game {
     this.audio.setEnabled(this.state.settings.sound);
 
     window.addEventListener('resize', () => this.resize());
+    window.addEventListener('blur', () => { if (this.mode === 'driving') this.pause(); });
+    window.addEventListener('pagehide', () => persistNow(this.state));
+    document.getElementById('btnDrivePause').addEventListener('click', () => this.pause());
+    document.getElementById('btnDriveCamera').addEventListener('click', () => this.input.fire('camera'));
+    document.getElementById('btnDriveReset').addEventListener('click', () => this.respawn());
     this.resize();
 
     // Selain sallii äänen vasta käyttäjän eleen jälkeen.
@@ -203,7 +211,7 @@ class Game {
     this.vehicle.tireMode = next;
     this.state.settings.tires = next;
     persist(this.state);
-    if (this.scorer) this.scorer.bank();
+    if (this.scorer) { this.scorer.bank(); this.settleCredits(); }
     this.audio.blip(next === 'grip' ? 880 : 520, 0.1, 0.1);
     this.toast(next === 'grip' ? 'KISARENKAAT' : 'DRIFTIRENKAAT', 'good');
     const el = document.getElementById('tireBadge');
@@ -258,26 +266,22 @@ class Game {
     this.showroom.lights.sun.shadow.camera.top = 12;
     this.showroom.lights.sun.shadow.camera.bottom = -12;
 
-    const platGeo = new THREE.CylinderGeometry(4.9, 5.2, 0.3, 64);
-    const platMat = new THREE.MeshStandardMaterial({ color: 0x161922, metalness: 0.6, roughness: 0.3 });
-    const plat = new THREE.Mesh(platGeo, platMat);
-    plat.position.y = -0.15;
-    plat.receiveShadow = true;
-    scene.add(plat);
+    this.garageRoom = buildGarage(scene);
+    scene.background = new THREE.Color(0x606968);
+    scene.fog = new THREE.Fog(0x606968, 22, 48);
+    this.showroom.lights.sun.intensity = 1.7;
+    this.showroom.lights.hemi.intensity = 1.1;
+    // Capture the actual room once; paint reflects its windows and lamps.
+    const cubeTarget = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+    const probe = new THREE.CubeCamera(0.1, 50, cubeTarget);
+    probe.position.set(0, 1.3, 0);
+    probe.update(this.renderer, scene);
+    this.showroom.lights.rt.dispose();
+    this.showroom.lights.rt = this.pmrem.fromCubemap(cubeTarget.texture);
+    scene.environment = this.showroom.lights.rt.texture;
+    cubeTarget.dispose();
 
-    const ringGeo = new THREE.TorusGeometry(5.05, 0.045, 8, 96);
-    const ringMat = new THREE.MeshStandardMaterial({ color: 0xff2e63, emissive: 0xff2e63, emissiveIntensity: 3 });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = Math.PI / 2;
-    scene.add(ring);
-
-    for (const [x, z, color, power] of [[7, 5, 0x8fc0ff, 220], [-8, 3, 0xff9a70, 180], [0, -9, 0xffffff, 160]]) {
-      const p = new THREE.PointLight(color, power, 34, 2);
-      p.position.set(x, 6, z);
-      scene.add(p);
-    }
-
-    this.showroomAngle = 0.6;
+    this.showroomAngle = -0.3;
     this.showroomDrag = null;
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.view !== 'showroom') return;
@@ -288,6 +292,7 @@ class Game {
       this.showroomAngle = this.showroomDrag.a + (e.clientX - this.showroomDrag.x) * 0.008;
     });
     window.addEventListener('pointerup', () => { this.showroomDrag = null; });
+    window.addEventListener('pointercancel', () => { this.showroomDrag = null; });
   }
 
   showroomCar(carId) {
@@ -301,16 +306,11 @@ class Game {
     const spec = buildSpec(id, cs ? cs.upgrades : undefined, cs ? cs.tune : undefined);
     const paint = cs ? cs.paint : { body: CAR_BY_ID[id].body.color, rim: '#c8ccd4', finish: 'gloss' };
     const model = buildCar(spec, paint);
-    // Näyttelytilassa pyörät ovat suorassa ja auto lepää alustallaan.
-    for (let i = 0; i < 4; i++) {
-      const half = spec.trackWidth / 2;
-      const px = i % 2 === 0 ? -half : half;
-      const pz = i < 2 ? spec.cgToFront : -spec.cgToRear;
-      model.userData.wheels[i].pivot.position.set(px, spec.wheelRadius, pz);
-    }
+    applyWheelStance(model, spec);
     this.showroom.scene.add(model);
     this.showroomModel = model;
     this.showroomSpec = spec;
+    this.showroomSpecId = id;
   }
 
   // ----------------------------------------------------------------- radat
@@ -324,7 +324,8 @@ class Game {
       if (this.world.lights.tex) this.world.lights.tex.dispose();
       if (this.world.lights.rt) this.world.lights.rt.dispose();
     }
-    const def = TRACK_BY_ID[trackId];
+    const original = TRACK_BY_ID[trackId];
+    const def = this.state.settings.runMode === 'challenge' ? original : { ...original, mode: 'free' };
     const scene = new THREE.Scene();
     const lights = this.applyEnvironment(scene, def.env);
     this.world = { scene, lights, def };
@@ -399,6 +400,7 @@ class Game {
     this.timeLeft = def.time || 0;
     this.progress = 0;
     this.runTime = 0;
+    this.creditsPaid = 0;
     this.finished = false;
     this.offTrack = 0;
     const ot = document.getElementById('offTrack');
@@ -430,6 +432,7 @@ class Game {
 
   pause() {
     if (this.mode !== 'driving') return;
+    this.input.clear();
     this.mode = 'paused';
     const s = this.scorer;
     document.getElementById('pauseLive').innerHTML = `
@@ -449,17 +452,22 @@ class Game {
   endRun(quit) {
     if (this.mode === 'menu') return;
     const result = this.scorer.finish();
+    this.settleCredits();
     const def = this.world.def;
-    // Neliöjuuri tasaa palkkiot: aloitusautolla pääsee alkuun, eikä huippuauto
-    // tee muusta pelistä turhaa yhdellä ajolla.
-    const money = Math.round(45 * Math.sqrt(Math.max(0, result.total)) * def.payout);
-    this.state.money += money;
-    const prevBest = (this.state.records[def.id] || {}).best || 0;
-    recordRun(this.state, def.id, result);
+    const money = this.creditsPaid;
+    const recordKey = this.state.settings.runMode === 'challenge' ? def.id : def.id + ':practice';
+    const prevBest = (this.state.records[recordKey] || {}).best || 0;
+    recordRun(this.state, recordKey, result);
     persistNow(this.state);
     this.mode = 'menu';
     this.ui.showResults(result, money, result.total > prevBest && result.total > 0, def);
     this.ui.refreshMoney();
+  }
+
+  settleCredits() {
+    const earned = settleRunCredits(this.state, this, this.scorer.total, this.world.def.payout);
+    if (earned > 0) persistNow(this.state);
+    return earned;
   }
 
   // ------------------------------------------------------------- asetukset
@@ -531,6 +539,11 @@ class Game {
   onScreenChange(name) {
     const inGame = name === 'none' || name === 'pause' || name === 'results';
     this.view = inGame && this.track ? 'track' : 'showroom';
+    document.getElementById('app').dataset.screen = name;
+    if (this.view === 'showroom') {
+      this.post.setLook(ENVIRONMENTS.studio.look);
+      this.renderer.toneMappingExposure = ENVIRONMENTS.studio.exposure;
+    }
     this.showroomShift = name === 'garage' ? 1.7 : 0;
     if (this.view === 'showroom' && !this.showroomModel) this.showroomCar();
     if (this.view === 'showroom' && this.showroomModel && this.showroomSpecId !== this.state.current
@@ -591,23 +604,19 @@ class Game {
   }
 
   updateShowroom(dt) {
-    if (!this.showroomDrag) this.showroomAngle += dt * 0.16;
     if (this.showroomModel) this.showroomModel.rotation.y = this.showroomAngle;
-    const shiftOn = window.innerWidth > 1100 && this.showroomShift;
-    const r = shiftOn ? 8.6 : 7.4, h = shiftOn ? 2.2 : 1.95;
-    this.camera.position.set(Math.sin(0.62) * r, h, Math.cos(0.62) * r);
+    const editing = this.ui.screen === 'garage';
+    const portrait = this.camera.aspect < 0.85;
+    const r = portrait ? 11 : editing ? 9.3 : 8.5;
+    this.camera.position.set(Math.sin(0.72) * r, portrait ? 3.8 : 2.65, Math.cos(0.72) * r);
     const look = this._look || (this._look = new THREE.Vector3());
-    look.set(0, 0.72, 0);
-    // Tallissa katsepiste siirretään vasemmalle, jolloin auto asettuu oikeaan reunaan
-    // eikä jää valikkopaneelin taakse.
-    const shift = shiftOn ? this.showroomShift : 0;
-    if (shift) {
-      const fwd = look.clone().sub(this.camera.position).normalize();
-      const right = fwd.clone().cross(new THREE.Vector3(0, 1, 0)).normalize();
-      look.addScaledVector(right, -shift);
-    }
+    look.set(0, portrait && editing ? 0 : 0.72, 0);
+    // Offset the framing without moving the room or the car.
+    const shift = !portrait ? (editing ? 1.45 : 0.6) : 0;
+    look.x -= Math.cos(0.72) * shift;
+    look.z += Math.sin(0.72) * shift;
     this.camera.lookAt(look);
-    if (this.camera.fov !== 40) { this.camera.fov = 40; this.camera.updateProjectionMatrix(); }
+    if (this.camera.fov !== 44) { this.camera.fov = 44; this.camera.updateProjectionMatrix(); }
   }
 
   updateDriving(dt, frozen) {
@@ -617,9 +626,14 @@ class Game {
     input.assist = settings.assist;
     input.autoGear = settings.autoGear;
     if (frozen) {
-      // Lähtölaskennassa saa jo revitellä, mutta auto pysyy paikallaan. Käsijarru
-      // eikä jarrupoljin - muuten automaatti tulkitsisi sen peruutuspyynnöksi.
-      input.brake = 0; input.steer = 0; input.handbrake = true;
+      // Freeze the simulation, including traffic, during starts and pause countdowns.
+      // Applying brakes here would select reverse or destroy a paused drift.
+      syncCarModel(this.carModel, v, 0);
+      this.followSun(v);
+      this.updateCamera(dt, v);
+      this.updateHeadlights(v);
+      this.updateHud(dt, v, input);
+      return;
     }
 
     v.update(dt, input, this.track);
@@ -636,11 +650,10 @@ class Game {
     v.y = surf.height;
     v.brakeLight = input.brake > 0.05 || input.handbrake;
 
-    if (!frozen) {
-      this.runTime += dt;
-      const events = this.scorer.update(dt, v, input);
-      for (const e of events) this.handleScoreEvent(e);
-    }
+    this.runTime += dt;
+    const events = this.scorer.update(dt, v, input);
+    for (const e of events) this.handleScoreEvent(e);
+    this.settleCredits();
 
     this.emitWheelEffects(dt, v);
     if (v.backfire > 0.6) {
@@ -668,10 +681,8 @@ class Game {
     this.audio.update(dt, v, { throttle: input.throttle, surfaceGrip: surf.grip });
     this.updateHud(dt, v, input);
 
-    if (!frozen) {
-      this.checkRunEnd(dt, surf);
-      this.checkBounds(dt, surf, v);
-    }
+    this.checkRunEnd(dt, surf);
+    this.checkBounds(dt, surf, v);
     this.state.stats.distance += v.speed * dt;
   }
 
@@ -738,64 +749,31 @@ class Game {
       this.camera.position.set(hx, v.y + this.carModel.userData.beltline + 0.34, hz);
       this.camera.lookAt(hx + fx * 12, v.y + 1.1, hz + fz * 12);
       this.camera.rotation.z += v.roll * 0.6;
-      this.setFov(66 + Math.min(14, speed * 0.28));
+      this.setFov(64 + Math.min(10, speed * 0.18), dt);
       return;
     }
 
-    // Kamera asettuu kulkusuunnan taakse, ei nokan taakse. Driftissä auto näkyy
-    // sivuttain ja pelaaja näkee sinne minne oikeasti ollaan menossa.
-    let dx = fx, dz = fz;
-    if (speed > 3.5) {
-      const inv = 1 / speed;
-      const vx = v.vx * inv, vz = v.vz * inv;
-      const blend = mode === 'far' ? 0.75 : 0.62;
-      dx = fx + (vx - fx) * blend;
-      dz = fz + (vz - fz) * blend;
-      const l = Math.hypot(dx, dz) || 1;
-      dx /= l; dz /= l;
-    }
-    const far = mode === 'far';
-    // Pystyasennossa vaakasuuntainen kuvakulma on kapea, joten kameraa vedetään
-    // kauemmas - muuten auto täyttää puolet ruudusta eikä rataa näe.
-    const narrow = Math.max(0, 1.25 - this.camera.aspect);
-    const dist = ((far ? 11 : 6.1) + speed * (far ? 0.075 : 0.052) + body.length * 0.3) * (1 + narrow * 0.55);
-    const height = (far ? 4.6 : 2.32) + speed * 0.008 + narrow * 0.7;
-
-    const tx = v.x - dx * dist, tz = v.z - dz * dist;
-    const ty = v.y + height;
-    // Kehysnopeudesta riippumaton pehmennys.
-    const k = 1 - Math.exp(-(far ? 3.4 : 6.2) * dt);
-    this.camPos.x += (tx - this.camPos.x) * k;
-    this.camPos.y += (ty - this.camPos.y) * k;
-    this.camPos.z += (tz - this.camPos.z) * k;
-
-    this.shake = Math.max(0, this.shake - dt * 2.2);
-    const sh = this.shake * 0.32;
-    this.camera.position.set(
-      this.camPos.x + (Math.random() - 0.5) * sh,
-      this.camPos.y + (Math.random() - 0.5) * sh,
-      this.camPos.z + (Math.random() - 0.5) * sh
-    );
-
-    const lookAhead = far ? 3 : 5.5;
-    const lx = v.x + dx * lookAhead, lz = v.z + dz * lookAhead;
-    const ly = v.y + 0.95;
-    const lk = 1 - Math.exp(-9 * dt);
-    this.camLook.x += (lx - this.camLook.x) * lk;
-    this.camLook.y += (ly - this.camLook.y) * lk;
-    this.camLook.z += (lz - this.camLook.z) * lk;
+    const target = chaseTarget(v, mode, this.camera.aspect);
+    const k = dampFactor(mode === 'far' ? 5 : 8, dt);
+    this.camPos.x += (target.x - this.camPos.x) * k;
+    this.camPos.y += (target.y - this.camPos.y) * k;
+    this.camPos.z += (target.z - this.camPos.z) * k;
+    this.shake = Math.max(0, this.shake - dt * 2.8);
+    const sh = this.shake * 0.13;
+    this.camera.position.set(this.camPos.x + (Math.random() - 0.5) * sh,
+      this.camPos.y + (Math.random() - 0.5) * sh, this.camPos.z);
+    const lk = dampFactor(10, dt);
+    this.camLook.x += (target.lookX - this.camLook.x) * lk;
+    this.camLook.y += (target.lookY - this.camLook.y) * lk;
+    this.camLook.z += (target.lookZ - this.camLook.z) * lk;
     this.camera.lookAt(this.camLook);
-    // Pieni kallistus driftin suuntaan tekee liikkeestä elävämmän.
-    // sideSlip on peilatussa fysiikkakehyksessä, joten ruudulle päin merkki käännetään.
-    this.camera.rotateZ(v.sideSlip * 0.05);
-    this.setFov((far ? 52 : 60) + Math.min(20, speed * 0.34));
+    this.camera.rotateZ(v.sideSlip * 0.022);
+    this.setFov(target.fov, dt);
   }
 
-  setFov(f) {
-    if (Math.abs(this.camera.fov - f) > 0.05) {
-      this.camera.fov += (f - this.camera.fov) * 0.12;
-      this.camera.updateProjectionMatrix();
-    }
+  setFov(f, dt) {
+    this.camera.fov += (f - this.camera.fov) * dampFactor(5, dt);
+    this.camera.updateProjectionMatrix();
   }
 
   // Varjokamera kulkee auton mukana. Ilman tätä varjot olisivat joko sumeita
@@ -864,6 +842,8 @@ class Game {
 
   updateHud(dt, v, input) {
     const s = this.scorer;
+    document.getElementById('runCredits').textContent = Math.round(this.creditsPaid).toLocaleString('fi-FI');
+    document.getElementById('driveTrackName').textContent = this.world.def.name;
     document.getElementById('scoreTotal').textContent = Math.round(s.total).toLocaleString('fi-FI');
     const pend = document.getElementById('scorePending');
     pend.textContent = s.pending > 1 ? '+' + Math.round(s.pending).toLocaleString('fi-FI') : '';
@@ -998,13 +978,11 @@ function showFatal(err) {
     + 'WebGL, joka voi olla pois päältä selaimen asetuksista.</div></div>';
 }
 
-window.addEventListener('error', (e) => { if (!window.game) showFatal(e.error || e.message); });
-window.addEventListener('unhandledrejection', (e) => { if (!window.game) showFatal(e.reason); });
-
-window.addEventListener('DOMContentLoaded', () => {
-  try {
-    window.game = new Game();
-  } catch (err) {
-    showFatal(err);
-  }
-});
+if (typeof window !== 'undefined') {
+  window.addEventListener('error', (e) => { if (!window.game) showFatal(e.error || e.message); });
+  window.addEventListener('unhandledrejection', (e) => { if (!window.game) showFatal(e.reason); });
+  window.addEventListener('DOMContentLoaded', () => {
+    try { window.game = new Game(); }
+    catch (err) { showFatal(err); }
+  });
+}

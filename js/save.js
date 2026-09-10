@@ -16,7 +16,7 @@ function freshCarState(carId) {
 
 export function freshSave() {
   return {
-    version: 2,
+    version: 3,
     money: START_MONEY,
     owned: [CARS[0].id],
     current: CARS[0].id,
@@ -26,9 +26,10 @@ export function freshSave() {
       volume: 0.7,
       sound: true,
       quality: 'high',
-      assist: 0.35,
+      assist: 0.65,
       autoGear: true,
       camera: 'chase',
+      runMode: 'practice',
       sensitivity: 1,
       showHud: true,
       tires: 'drift',
@@ -57,10 +58,17 @@ export function loadSave() {
       const car = CAR_BY_ID[id];
       if (!car) continue;
       merged.cars[id].upgrades = { ...defaultUpgrades(), ...(merged.cars[id].upgrades || {}) };
-      merged.cars[id].tune = { ...defaultTune(car), ...(merged.cars[id].tune || {}) };
+      const oldTune = merged.cars[id].tune || {};
+      merged.cars[id].tune = { ...defaultTune(car), ...oldTune,
+        camberFront: oldTune.camberFront ?? oldTune.camber ?? 1.5,
+        camberRear: oldTune.camberRear ?? oldTune.camber ?? 0.8,
+        rideHeightFront: oldTune.rideHeightFront ?? oldTune.rideHeight ?? 0.5,
+        rideHeightRear: oldTune.rideHeightRear ?? oldTune.rideHeight ?? 0.5
+      };
       merged.cars[id].paint = { body: car.body.color, rim: '#c8ccd4', finish: 'gloss', ...(merged.cars[id].paint || {}) };
     }
     if (!merged.owned.includes(merged.current)) merged.current = merged.owned[0];
+    merged.version = 3;
     return merged;
   } catch (e) {
     return freshSave();
@@ -78,10 +86,12 @@ export function persist(state) {
 }
 
 export function persistNow(state) {
+  if (pending) { clearTimeout(pending); pending = null; }
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ohitetaan */ }
 }
 
 export function resetSave() {
+  if (pending) { clearTimeout(pending); pending = null; }
   try { localStorage.removeItem(KEY); } catch (e) { /* ohitetaan */ }
   return freshSave();
 }

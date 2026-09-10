@@ -141,6 +141,13 @@ export class Vehicle {
     return Math.atan2(lat, Math.abs(lon));
   }
 
+  // Unlike tyre slip, the scoring angle must distinguish forward from backwards.
+  get headingSlip() {
+    if (this.speed < 1.2) return 0;
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+    return Math.atan2(this.vx * c - this.vz * s, this.vx * s + this.vz * c);
+  }
+
   get driveRatio() {
     const g = this.gear;
     if (g === 0) return 0;
@@ -164,7 +171,8 @@ export class Vehicle {
 
   update(dt, input, world) {
     // Alle 4 ms:n askel pitää rengasmallin vakaana myös 30 fps:llä.
-    const steps = Math.max(1, Math.min(8, Math.ceil(dt / 0.004)));
+    dt = Math.min(0.1, Math.max(0, dt));
+    const steps = Math.max(1, Math.ceil(dt / 0.004));
     const h = dt / steps;
     // Törmäys tarkistetaan jokaisen aliaskeleen jälkeen, ei kerran ruudussa. Muuten
     // auto ehtisi hitaalla ruudunpäivityksellä liikkua seinän läpi yhdessä hypyssä.
@@ -194,14 +202,20 @@ export class Vehicle {
     // kappaleen paikallinen +X osoittaa sen VASEMMALLE, ei oikealle. Fysiikka on
     // sisäisesti johdonmukainen tässä kehyksessä (ja peilisymmetrinen), joten
     // pelaajan ohjaus käännetään kerran tässä - silloin D kääntää ruudulla oikealle.
-    let target = -input.steer * spec.maxSteer;
+    const steering = clamp(input.steer, -1, 1);
+    // Full lock at low speed, finer steering at speed; lock remains available in a slide.
+    const slipAngle = Math.abs(this.sideSlip);
+    const speedLimit = lerp(1, 0.54, clamp((speed - 10) / 32, 0, 1));
+    const slideLock = clamp(slipAngle / 0.55, 0, 1);
+    let target = -steering * spec.maxSteer * lerp(speedLimit, 1, slideLock);
     if (input.assist > 0 && speed > 4) {
-      // Vastaohjausapu on turvaverkko, ei autopilotti: se lisää vastaohjausta vasta kun
-      // kulma ylittää noin 30 astetta. Alle sen pelaaja saa driftata täysin itse.
+      // Ennakoidaan luistokulmaa kääntymisnopeudella. Apu alkaa, kun ennuste
+      // ylittää noin 20 astetta; pelaajan oma vastaohjaus vaikuttaa edelleen.
       const beta = this.sideSlip;
-      const excess = Math.abs(beta) - 0.52;
+      const predicted = beta - this.yawRate * 0.16;
+      const excess = Math.abs(predicted) - 0.35;
       if (excess > 0) {
-        const help = Math.sign(beta) * Math.min(spec.maxSteer, excess * 2.4);
+        const help = Math.sign(predicted) * Math.min(spec.maxSteer, excess * 2.0);
         target = clamp(target + help * input.assist, -spec.maxSteer, spec.maxSteer);
       }
     }

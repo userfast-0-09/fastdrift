@@ -49,10 +49,34 @@ export function upgradeCost(key, level) {
 
 export const CARS = [
   {
+    id: 'hachi', name: 'Hachi XR', tier: 'Street', price: 0,
+    blurb: 'Kevyt takavetoinen coupé. Vapaasti hengittävä nelonen ja lyhyt perävälitys tekevät ensimmäisistä drifteistä helposti hallittavia.',
+    mass: 1080, wheelbase: 2.4, trackWidth: 1.42, weightFront: 0.51, cgHeight: 0.43,
+    wheelRadius: 0.295, wheelInertia: 1.3, maxSteer: 48, grip: 0.96,
+    engine: { cylinders: 4, layout: 'inline4' },
+    idle: 950, redline: 8000, engineInertia: 0.17,
+    torque: [[1000, 120], [2500, 165], [4200, 200], [5800, 205], [7200, 180], [8000, 155]],
+    gears: [3.58, 2.02, 1.38, 1.00, 0.86], final: 4.3,
+    dragArea: 0.63, downforce: 0.04, brakeTorque: 2300,
+    body: { length: 4.18, width: 1.65, height: 1.32, shape: 'hatch', color: '#eeeae0' }
+  },
+  {
+    id: 'kaze', name: 'Kaze S', tier: 'Club', price: 22000,
+    blurb: 'Matalaksi rakennettu turbocoupé. Tasainen vääntö, leveä raideleveys ja reilu ohjauskulma pitkiin luistoihin.',
+    mass: 1250, wheelbase: 2.52, trackWidth: 1.52, weightFront: 0.52, cgHeight: 0.42,
+    wheelRadius: 0.315, wheelInertia: 1.45, maxSteer: 50, grip: 1.01,
+    engine: { cylinders: 4, layout: 'inline4' },
+    idle: 850, redline: 7600, engineInertia: 0.2,
+    torque: [[1000, 160], [2400, 270], [4000, 350], [5500, 335], [6900, 300], [7600, 248]],
+    gears: [3.32, 1.90, 1.31, 1.00, 0.76], final: 4.1,
+    dragArea: 0.61, downforce: 0.12, brakeTorque: 2700,
+    body: { length: 4.43, width: 1.77, height: 1.27, shape: 'street', color: '#57b8ae' }
+  },
+  {
     id: 'aurum',
     name: 'Aurum S550',
     tier: 'Aloittelija',
-    price: 0,
+    price: 16000,
     blurb: 'Neljän oven lepakko. Iso V8, pitkä akseliväli ja rauhallinen luonne - antaa anteeksi kun kulma karkaa.',
     mass: 1795, wheelbase: 2.83, trackWidth: 1.54, weightFront: 0.52, cgHeight: 0.52,
     wheelRadius: 0.325, wheelInertia: 1.8, maxSteer: 40, grip: 1.02,
@@ -135,7 +159,13 @@ export function defaultTune(car) {
     finalDrive: 1.0,
     lsdLock: 0.55,
     camber: 1.5,
+    camberFront: 1.5,
+    camberRear: 0.8,
+    offsetFront: 0,
+    offsetRear: 0,
     rideHeight: 0.5,
+    rideHeightFront: 0.5,
+    rideHeightRear: 0.5,
     powerLimit: 1.0,
     tcs: false,
     abs: false
@@ -169,6 +199,12 @@ export function buildSpec(carId, upgrades = defaultUpgrades(), tune = null) {
   const car = CAR_BY_ID[carId] || CARS[0];
   const up = { ...defaultUpgrades(), ...upgrades };
   const t = { ...defaultTune(car), ...(tune || {}) };
+  // Preserve the stance of saves made before independent axle adjustment.
+  if (tune && tune.camberFront === undefined && tune.camber !== undefined) t.camberFront = tune.camber;
+  if (tune && tune.camberRear === undefined && tune.camber !== undefined) t.camberRear = tune.camber;
+  if (tune && tune.rideHeightFront === undefined && tune.rideHeight !== undefined) t.rideHeightFront = tune.rideHeight;
+  if (tune && tune.rideHeightRear === undefined && tune.rideHeight !== undefined) t.rideHeightRear = tune.rideHeight;
+  t.rideHeight = (t.rideHeightFront + t.rideHeightRear) / 2;
 
   const powerMul = (1 + 0.125 * up.engine) * (1 + 0.11 * up.turbo);
   const mass = car.mass * (1 - 0.042 * up.weight);
@@ -207,10 +243,10 @@ export function buildSpec(carId, upgrades = defaultUpgrades(), tune = null) {
     maxSteer: steer * Math.PI / 180,
     maxSteerDeg: steer,
     angleKitMax: maxSteer,
-    gripFront: grip * (1 + 0.012 * (t.camber - 1.5)),
+    gripFront: grip * (1 + 0.012 * (t.camberFront - 1.5)),
     // Takarenkaat ovat driftiautoissa tarkoituksella kovempaa seosta: pito irtoaa
     // ennustettavasti ja kulman pitäminen ei vaadi kohtuutonta tehoa.
-    gripRear: grip * 0.94 * (1 - 0.008 * (t.camber - 1.5)),
+    gripRear: grip * 0.94 * (1 - 0.008 * (t.camberRear - 1.5)),
     rollBalance: t.rollBalance,
     // Alustapaketti terävöittää vastetta: jäykempi jousitus siirtää kuormaa nopeammin.
     loadTransferRate: 9 + 2.6 * up.suspension,
@@ -232,7 +268,7 @@ export function buildSpec(carId, upgrades = defaultUpgrades(), tune = null) {
     brakeBalance: t.brakeBalance,
     tcs: t.tcs,
     abs: t.abs,
-    peakPowerHp: peakPower(curve),
+    peakPowerHp: Math.round(peakPower(curve) * t.powerLimit),
     upgrades: up,
     tune: t
   };

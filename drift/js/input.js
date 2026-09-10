@@ -13,6 +13,13 @@ const KEYMAP = {
   KeyC: 'camera', KeyR: 'reset', KeyH: 'hud', KeyT: 'tire', KeyM: 'map'
 };
 
+export function advanceSteering(current, target, dt, sensitivity = 1) {
+  const crossing = target !== 0 && current * target < 0;
+  const rate = (target === 0 ? 7.8 : crossing ? 11 : 4.6) * sensitivity;
+  const delta = Math.max(-rate * dt, Math.min(rate * dt, target - current));
+  return Math.max(-1, Math.min(1, current + delta));
+}
+
 export class Input {
   constructor() {
     this.keys = new Set();
@@ -56,7 +63,7 @@ export class Input {
       const a = KEYMAP[e.code];
       if (a) { e.preventDefault(); this.keys.delete(a); }
     };
-    this._blur = () => this.keys.clear();
+    this._blur = () => this.clear();
     window.addEventListener('keydown', this._down, { passive: false });
     window.addEventListener('keyup', this._up, { passive: false });
     window.addEventListener('blur', this._blur);
@@ -143,12 +150,12 @@ export class Input {
     let analog = false;
 
     if (gp && (Math.abs(gp.steer) > 0 || gp.throttle > 0 || gp.brake > 0 || gp.handbrake)) {
-      targetSteer = gp.steer * this.sensitivity;
+      targetSteer = Math.max(-1, Math.min(1, gp.steer * this.sensitivity));
       throttle = gp.throttle; brake = gp.brake;
       handbrake = gp.handbrake; clutch = gp.clutch;
       analog = true;
     } else if (this.touch.active && (this.touch.steer !== 0 || this.touch.throttle || this.touch.brake || this.touch.handbrake)) {
-      targetSteer = this.touch.steer * this.sensitivity;
+      targetSteer = Math.max(-1, Math.min(1, this.touch.steer * this.sensitivity));
       throttle = this.touch.throttle; brake = this.touch.brake;
       handbrake = this.touch.handbrake;
       analog = true;
@@ -166,9 +173,7 @@ export class Input {
       s.steerBoost = 0;
     } else {
       // Ohjaus palautuu keskelle nopeammin kuin kääntyy - vastaohjaus on siten napakka.
-      const rate = Math.abs(targetSteer) > 0 ? 3.4 * this.sensitivity : 6.2;
-      const d = targetSteer - s.steer;
-      s.steer += Math.max(-rate * dt, Math.min(rate * dt, d));
+      s.steer = advanceSteering(s.steer, targetSteer, dt, this.sensitivity);
       if (Math.abs(targetSteer) < 0.01 && Math.abs(s.steer) < 0.02) s.steer = 0;
       // Nopea suunnanvaihto saa ratin liikkumaan reippaammin (kuljettajan nykäisy).
       s.steerBoost = (targetSteer !== 0 && Math.sign(targetSteer) !== Math.sign(s.steer)) ? 1 : 0;
@@ -179,6 +184,13 @@ export class Input {
     s.handbrake = handbrake;
     s.clutch = clutch;
     return s;
+  }
+
+  clear() {
+    this.keys.clear();
+    Object.assign(this.touch, { steer: 0, throttle: 0, brake: 0, handbrake: false, active: false });
+    Object.assign(this.state, { steer: 0, throttle: 0, brake: 0, handbrake: false, clutch: 0 });
+    document.querySelectorAll('.tbtn.pressed').forEach((el) => el.classList.remove('pressed'));
   }
 
   dispose() {
