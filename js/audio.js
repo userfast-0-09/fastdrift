@@ -1,3 +1,4 @@
+import { Acoustics } from './acoustics.js';
 // Kaikki äänet syntetisoidaan WebAudiolla - pelissä ei ole yhtään äänitiedostoa.
 // Moottori rakentuu sytytystaajuuden harmonisista, renkaiden vinkuna suodatetusta
 // kohinasta. Näin ääni seuraa fysiikkaa tarkasti eikä loopin saumoja kuule.
@@ -140,6 +141,13 @@ export class GameAudio {
     this.shaper.connect(this.engineFilter);
     this.engineFilter.connect(this.exhaust);
     this.exhaust.connect(this.master);
+    this.room=new Acoustics(ctx,this.exhaust,this.master);
+    if(ctx.audioWorklet && window.AudioWorkletNode) {
+      ctx.audioWorklet.addModule(new URL('./combustion.js',import.meta.url)).then(()=>{
+        this.grains=new AudioWorkletNode(ctx,'fd-combustion',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
+        this.grains.connect(this.engineFilter);
+      }).catch(()=>{this.grains=null;});
+    }
 
     // Kiintea maara oskillaattoreita, joiden kertaluku ja voimakkuus vaihdetaan
     // auton mukana. Uusien luonti lennossa nakisi klikkina.
@@ -250,6 +258,13 @@ export class GameAudio {
     }
   }
 
+  idle() {
+    if(!this.ready)return;
+    for(const node of [this.engineBus,this.turboGain,this.engineNoiseGain,this.lopeDepth,this.squealGain,this.windGain]){
+      node?.gain?.setTargetAtTime(0,this.ctx.currentTime,.045);
+    }
+  }
+
   resume() {
     if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
   }
@@ -300,6 +315,7 @@ export class GameAudio {
   }
 
   backfire() {
+    this.fire=true;
     this.burst({ duration: 0.16, freq: 170, q: 0.9, gain: 0.6, sweep: 0.28 });
     this.burst({ duration: 0.07, freq: 1900, q: 0.6, gain: 0.14, type: 'highpass' });
   }
@@ -347,7 +363,7 @@ export class GameAudio {
     const load = 0.30 + throttle * 0.70;
     const revShare = Math.min(1, rpm / spec.redline);
     const target = opts.muted ? 0 : (0.13 + load * 0.20) * (0.78 + revShare * 0.38);
-    this.engineBus.gain.setTargetAtTime(target, now, 0.045);
+    this.engineBus.gain.setTargetAtTime(target*(this.grains ? .78 : 1), now, 0.045);
 
     // Loikka kuuluu voimakkaimmin tyhjäkäynnillä ja häviää kierrosten noustessa.
     this.lope.frequency.setTargetAtTime(Math.max(6, rev), now, 0.03);
@@ -368,26 +384,19 @@ export class GameAudio {
     // Ahdin ei seuraa kaasua hetkessä: siinä on massaa, joka kiihtyy ja hidastuu
     // viiveellä. Nousu on nopeampi kuin lasku, koska pakokaasu kiihdyttaa
     // turbiinia voimakkaammin kuin laakerikitka hidastaa sita.
-    const turboLevel = spec.upgrades.turbo || 0;
-    const boostTarget = Math.max(0, revShare - 0.35) * throttle;
-    if (this.boost === undefined) this.boost = 0;
-    const spoolRate = boostTarget > this.boost ? 3.4 : 1.7;
-    this.boost += (boostTarget - this.boost) * Math.min(1, spoolRate * dt);
-    this.turbo.frequency.setTargetAtTime(2600 + revShare * 5200, now, 0.08);
-    this.turboGain.gain.setTargetAtTime(this.boost * 0.035 * (turboLevel > 0 ? 1 : 0.35), now, 0.09);
-
-    // Popoff-venttiili: kaasun sulkeutuessa ahtimen tuottama paine purkautuu.
-    // Se vaatii oikeasti painetta - tyhjakaynnilla kaasun nostaminen ei sihahda.
-    this.bovTimer = Math.max(0, (this.bovTimer || 0) - dt);
-    const lifted = (this.prevThrottle || 0) > 0.55 && throttle < 0.15;
-    if (lifted && this.boost > 0.12 && this.bovTimer <= 0 && !opts.muted) {
-      this.bovTimer = 0.35;
-      this.blowoff(Math.min(1, this.boost * (0.5 + turboLevel * 0.35)));
-      this.boost *= 0.35;
+    this.boost=vehicle.power.boost;
+    this.turbo.frequency.setTargetAtTime(1750+vehicle.power.turbine*6830,now,.043);
+    this.turboGain.gain.setTargetAtTime(Math.min(.053,this.boost*.039),now,.047);
+    this.bovTimer=Math.max(0,(this.bovTimer||0)-dt);
+    if(vehicle.ventPeak>.04 && !this.bovTimer){
+      this.blowoff(vehicle.ventPeak*1.35);this.bovTimer=.29;
     }
-    this.prevThrottle = throttle;
+    vehicle.ventPeak=0;
+    this.room.update(dt,vehicle,opts.track);
+    if(this.grains) this.grains.port.postMessage({rpm,count:eng.cylinders,cross:eng.layout==='v8cross',
+      load:throttle,boost:this.boost,pop:!!this.fire});
+    this.fire=false;
 
-    // Vinkuna kaikkien renkaiden yhteenlasketusta liukumasta.
     let slip = 0;
     for (const w of vehicle.wheels) slip += Math.max(0, w.slipSpeed - 1.6);
     slip = Math.min(1, slip / 26);

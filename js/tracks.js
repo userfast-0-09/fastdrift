@@ -5,7 +5,7 @@
 // kaltevuuden. Seinät ovat janoja, jotka indeksoidaan hilaan törmäystestiä varten.
 
 import * as THREE from '../vendor/three.module.min.js';
-import { City } from './city.js';
+import { City } from './city.js?v=8';
 import {
   asphaltTexture, groundTexture, curbTexture, concreteTexture, buildingTexture, toTexture
 } from './textures.js';
@@ -413,7 +413,7 @@ export class Track {
     const { x, z, w, h } = def.lot;
     const tex = toTexture(asphaltTexture('#33363c'), 22);
     const geo = new THREE.PlaneGeometry(w, h, 1, 1);
-    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0.02 });
+    const mat = new THREE.MeshStandardMaterial({ userData:{asphalt:true}, map: tex, roughness: 0.92, metalness: 0.02 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(x, 0.01, z);
@@ -531,7 +531,7 @@ export class Track {
       def.surface === 'snow' ? asphaltTexture('#b9c4d0', 19) : asphaltTexture('#31343a'), 1
     );
     roadTex.repeat.set(1, 1);
-    const roadMat = new THREE.MeshStandardMaterial({
+    const roadMat = new THREE.MeshStandardMaterial({ userData:{asphalt:true},
       map: roadTex, roughness: def.surface === 'snow' ? 0.7 : 0.93, metalness: 0.02
     });
     const road = new THREE.Mesh(roadGeo, roadMat);

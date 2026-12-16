@@ -1,17 +1,19 @@
+import {Cockpit} from './cockpit.js';
+import {atmosphere} from './finish.js';
 // Pelin runko: renderöinti, kamerat, ajotilan logiikka ja mittariston piirto.
 
 import * as THREE from '../vendor/three.module.min.js';
 import { buildSpec, CAR_BY_ID } from './cars.js';
-import { Vehicle } from './vehicle.js';
-import { createTrack, TRACK_BY_ID } from './tracks.js';
+import { Vehicle } from './vehicle.js?v=8';
+import { createTrack, TRACK_BY_ID } from './tracks.js?v=8';
 import { DriftScorer } from './scoring.js';
 import { Effects } from './fx.js';
-import { buildCar, syncCarModel } from './carmodel.js';
+import { buildCar, syncCarModel } from './carmodel.js?v=8';
 import { Input } from './input.js';
 import { Minimap } from './minimap.js';
-import { GameAudio } from './audio.js';
+import { GameAudio } from './audio.js?v=8';
 import { UI } from './ui.js';
-import { PostFX } from './postfx.js';
+import { PostFX } from './postfx.js?v=8';
 import { loadSave, persist, persistNow, ensureCarState, recordRun } from './save.js';
 
 const ENVIRONMENTS = {
@@ -138,6 +140,7 @@ class Game {
     this.buildShowroom();
     this.post = new PostFX(this.renderer, this.showroom.scene, this.camera, this.state.settings.quality);
     this.post.setLook(ENVIRONMENTS.studio.look);
+    this.cockpit = new Cockpit(this);
     this.ui = new UI(this);
     this.bindInput();
     this.applyQuality();
@@ -191,6 +194,7 @@ class Game {
     this.input.on('hud', () => {
       this.state.settings.showHud = !this.state.settings.showHud;
       document.getElementById('hud').style.opacity = this.state.settings.showHud ? '1' : '0';
+      if(!this.state.settings.showHud)this.cockpit.open(false);
       persist(this.state);
     });
   }
@@ -318,6 +322,7 @@ class Game {
   loadTrack(trackId) {
     if (this.track) {
       this.world.scene.remove(this.track.group);
+      this.atmo.dispose();
       this.track.dispose();
       this.effects.dispose();
       if (this.carModel) { this.world.scene.remove(this.carModel); this.carModel.userData.dispose(); }
@@ -331,6 +336,7 @@ class Game {
 
     this.track = createTrack(def);
     scene.add(this.track.group);
+    this.atmo=atmosphere(scene,this.track.group,lights);
     // Minikartan tausta rakennetaan kerran radan vaihtuessa.
     if (!this.minimap) this.minimap = new Minimap(document.getElementById('minimap'));
     this.minimap.setTrack(this.track);
@@ -352,19 +358,14 @@ class Game {
     this.carModel = buildCar(this.spec, cs.paint);
     scene.add(this.carModel);
 
-    if (def.env === 'night') {
-      // Ajovalot: kaksi kartiovaloa auton edessä. Varjoja ei lasketa suorituskyvyn takia.
-      this.headlights = [];
-      for (const sx of [-1, 1]) {
-        const spot = new THREE.SpotLight(0xfff0cc, 260, 75, 0.5, 0.45, 1.6);
-        spot.castShadow = false;
-        scene.add(spot, spot.target);
-        this.headlights.push({ spot, sx });
-      }
-    } else {
-      this.headlights = null;
+    this.vehicle.switches=def.env==='night'?32:0;
+    this.cockpit.open(false);
+    this.headlights=[];
+    // Six independently dimmable segments. All are allocated before driving.
+    for(const sx of [-1,1]) for(const segment of [-1,0,1]){
+      const spot=new THREE.SpotLight(0xfff4db,0,82,.178,.58,1.52);
+      scene.add(spot,spot.target);this.headlights.push({spot,sx,segment});
     }
-
     this.scorer = new DriftScorer(this.track);
     if (this.post && lights.env.look) this.post.setLook(lights.env.look);
     this.applyQuality();
@@ -430,6 +431,7 @@ class Game {
 
   pause() {
     if (this.mode !== 'driving') return;
+    this.audio.idle();
     this.mode = 'paused';
     const s = this.scorer;
     document.getElementById('pauseLive').innerHTML = `
@@ -458,6 +460,7 @@ class Game {
     recordRun(this.state, def.id, result);
     persistNow(this.state);
     this.mode = 'menu';
+    this.audio.idle();
     this.ui.showResults(result, money, result.total > prevBest && result.total > 0, def);
     this.ui.refreshMoney();
   }
@@ -497,7 +500,7 @@ class Game {
     const q = this.state.settings.quality;
     const dpr = window.devicePixelRatio || 1;
     const cap = q === 'low' ? 1 : q === 'medium' ? 1.35 : 2;
-    this.renderer.setPixelRatio(Math.min(dpr, cap));
+    this.renderer.setPixelRatio(Math.min(dpr, cap)*(this.cockpit?.scale??1));
     this.renderer.shadowMap.enabled = this.state.settings.shadows && q !== 'low';
     if (this.post) this.post.setQuality(q);
     const size = q === 'high' ? 2048 : 1024;
@@ -548,6 +551,7 @@ class Game {
     this.last = now;
     this.fpsAvg = this.fpsAvg ? this.fpsAvg * 0.92 + (1 / Math.max(dt, 0.001)) * 0.08 : 60;
     this.lastFps = Math.round(this.fpsAvg);
+    if (this.mode==='driving') this.cockpit.sample(dt);
     this.governQuality(dt);
     if (dt > 0.1) dt = 0.1;
     if (dt <= 0) return;
@@ -585,6 +589,7 @@ class Game {
     if (!scene) return;
     if (this.post.renderPass.scene !== scene) this.post.setScene(scene, this.camera);
     this.post.update(dt, this.vehicle && this.mode !== 'menu' ? this.vehicle.speedKmh : 0, this.shake);
+    this.post.reflections.setup(this.camera,this.view==='track'?this.vehicle:null,this.state.settings.quality);
     this.post.render();
 
     this.state.stats.playTime += dt;
@@ -664,8 +669,10 @@ class Game {
     syncCarModel(this.carModel, v, dt);
     this.effects.update(dt, this.camera);
     this.updateCamera(dt, v);
+    this.atmo.update(dt,v,this.camera,settings.quality);
+    this.cockpit.update(dt,v);
     this.updateHeadlights(v);
-    this.audio.update(dt, v, { throttle: input.throttle, surfaceGrip: surf.grip });
+    this.audio.update(dt, v, { throttle: v.load, surfaceGrip: surf.grip, track:this.track });
     this.updateHud(dt, v, input);
 
     if (!frozen) {
@@ -816,7 +823,18 @@ class Game {
     for (const h of this.headlights) {
       const px = h.sx * b.width * 0.3, pz = b.length * 0.45;
       h.spot.position.set(v.x + px * cy + pz * sy, v.y + 0.65, v.z - px * sy + pz * cy);
-      h.spot.target.position.set(v.x + sy * 28, v.y + 0.1, v.z + cy * 28);
+      const low=this.state.settings.quality==='low';
+      const offset=h.segment*.208+h.sx*.038+v.steerAngle*.4;
+      const dx=Math.sin(v.yaw+offset), dz=Math.cos(v.yaw+offset);
+      let dim=false;
+      if(v.components.lamps)for(const car of this.track.traffic?.cars||[]){
+        const x=car.x-v.x,z=car.z-v.z;
+        const along=dx*x+dz*z;
+        if(along>1 && along<66 && Math.abs(x*dz-z*dx)<1.24+along*.103){dim=true;break;}
+      }
+      h.spot.angle=low?.44:.178;
+      h.spot.intensity=v.components.lamps && !(low&&h.segment) ? (dim?14:low?262:142):0;
+      h.spot.target.position.set(v.x+dx*32,v.y+.12,v.z+dz*32);
       h.spot.target.updateMatrixWorld();
     }
   }

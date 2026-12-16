@@ -242,7 +242,7 @@ export class Districts {
     const geo = new THREE.PlaneGeometry(s.x1 - s.x0, s.z1 - s.z0);
     const uv = geo.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * repU, uv.getY(i) * repV);
-    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.93, metalness: 0.02 });
+    const mat = new THREE.MeshStandardMaterial({ userData:{asphalt:true}, map: tex, roughness: 0.93, metalness: 0.02 });
     const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2;
     m.position.set((s.x0 + s.x1) / 2, y, (s.z0 + s.z1) / 2);
@@ -263,7 +263,7 @@ export class Districts {
     const uv = geo.attributes.uv;
     const rep = (mw.x1 - mw.x0) / 34;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i) * rep);
-    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.93, metalness: 0.02 });
+    const mat = new THREE.MeshStandardMaterial({ userData:{asphalt:true}, map: tex, roughness: 0.93, metalness: 0.02 });
     const road = new THREE.Mesh(geo, mat);
     road.rotation.x = -Math.PI / 2;
     road.position.set((mw.x0 + mw.x1) / 2, 0.014, MW_Z);
@@ -380,7 +380,7 @@ export class Districts {
     const uv = geo.attributes.uv;
     // Kuva on vaakasuuntainen ja venytetaan kerran koko kiitoradalle.
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), 1 - uv.getY(i));
-    const mat = new THREE.MeshStandardMaterial({ map: rwTex, roughness: 0.9, metalness: 0.02 });
+    const mat = new THREE.MeshStandardMaterial({ userData:{asphalt:true}, map: rwTex, roughness: 0.9, metalness: 0.02 });
     const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2;
     m.position.set((rw.x0 + rw.x1) / 2, 0.014, RW_Z);

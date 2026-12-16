@@ -1,3 +1,4 @@
+import { newCorner, newShaft, newBody, contact, suspension, transmit, actuate, impact as collideBody } from './kernel.js';
 // Ajoneuvofysiikka: nelipyöräinen jäykkä kappale tasossa, rengasmalli yhdistetylle
 // luistolle, kuormansiirto, voimansiirto ja luistonestollinen tasauspyörästö.
 //
@@ -15,15 +16,6 @@ const AIR = 1.225;
 // Rengaskäyrän huippuluisto. Pitkittäissuunnassa rengas saavuttaa maksimin pienemmällä
 // luistolla kuin sivuttain - siksi erilliset normalisoinnit.
 const PEAK_LONG = 0.13;
-const PEAK_LAT = 0.21;
-// tail = kuinka paljon pidosta jää jäljelle täysin saturoituneella renkaalla. Tämä luku
-// ratkaisee luiston hallittavuuden: matala = auto lähtee lapasesta, korkea = ei liu'u.
-function tireCurve(s, tail) {
-  if (s <= 1e-4) return 0;
-  if (s <= 1) return Math.sin(Math.PI * 0.5 * s);
-  return tail + (1 - tail) * Math.exp(-(s - 1) * 0.85);
-}
-
 // Kaksi rengassarjaa.
 //
 // DRIFT on vanhan driftin ja vanhan pidon puolivali: rengas luistaa yha, mutta
@@ -65,7 +57,7 @@ export const TIRE_SETS = {
 };
 
 function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
-function lerp(a, b, t) { return a + (b - a) * t; }
+
 
 export const WHEEL_FL = 0, WHEEL_FR = 1, WHEEL_RL = 2, WHEEL_RR = 3;
 
@@ -119,6 +111,20 @@ export class Vehicle {
     this.accelLong = 0; this.accelLat = 0;
     this.pitch = 0; this.roll = 0;
     this.damage = 0;
+    this.components = newBody();
+    this.power = newShaft();
+    this.power.rpm = this.rpm;
+    this.oldRatio = this.driveRatio;
+    this.switches = this.switches & (32|64);
+    this.rain ??= 0;
+    this.shiftTime = 0.16;
+    this.ventPeak = 0;
+    this.crashId = 0;
+    this.elapsed = 0;
+    this.resetId = (this.resetId || 0) + 1;
+    this.vLon = 0;
+    this.gearedRpm = 0;
+    for (const w of this.wheels) Object.assign(w,newCorner(),{compression:0.5,steer:0,slipRatio:0,slipAngle:0,saturation:0});
     this.tireMode = this.tireMode || 'drift';
     this.lastImpact = 0;
     this.frameImpact = 0;
@@ -150,21 +156,29 @@ export class Vehicle {
 
   shiftUp() {
     if (this.gear < this.spec.gears.length && this.shiftTimer <= 0) {
+      this.oldRatio = this.driveRatio;
       this.gear = this.gear <= 0 ? 1 : this.gear + 1;
-      this.shiftTimer = 0.16;
+      this.shiftTimer = this.shiftTime = this.dual ? 0.096 : 0.21;
     }
   }
 
   shiftDown() {
     if (this.shiftTimer > 0) return;
-    if (this.gear > 1) { this.gear--; this.shiftTimer = 0.13; }
-    else if (this.gear === 1 && this.speed < 3) { this.gear = -1; this.shiftTimer = 0.2; }
+    this.oldRatio = this.driveRatio;
+    if (this.gear > 1) { this.gear--; this.shiftTimer = this.shiftTime = this.dual ? 0.11 : 0.19; }
+    else if (this.gear === 1 && this.speed < 3) { this.gear = -1; this.oldRatio=this.driveRatio; this.shiftTimer = this.shiftTime = 0.2; }
     else if (this.gear === 0) { this.gear = -1; }
   }
 
   update(dt, input, world) {
-    // Alle 4 ms:n askel pitää rengasmallin vakaana myös 30 fps:llä.
-    const steps = Math.max(1, Math.min(8, Math.ceil(dt / 0.004)));
+    // Enintään 2 ms:n askel pitää rengasmallin vakaana myös 30 fps:llä.
+    if (!(dt>0)) return;
+    this.dual = Boolean(input.autoGear);
+    this.winter = world?.def?.surface === 'snow';
+    this.elapsed += dt;
+    if (this.speed > 0.65) this.switches &= ~15;
+    actuate(this.components,dt,this.switches,this.speed,input.brake,this.rain);
+    const steps = Math.max(1, Math.min(50, Math.ceil(dt / 0.002)));
     const h = dt / steps;
     // Törmäys tarkistetaan jokaisen aliaskeleen jälkeen, ei kerran ruudussa. Muuten
     // auto ehtisi hitaalla ruudunpäivityksellä liikkua seinän läpi yhdessä hypyssä.
@@ -230,7 +244,8 @@ export class Vehicle {
     // Peruutusvaihteella pedaalit vaihtavat roolia: jarru antaa kaasua taaksepäin.
     // Näin sama S-näppäin sekä jarruttaa että peruuttaa, kuten pelaajat odottavat.
     const rev = this.gear < 0;
-    const thr = rev ? input.brake : input.throttle;
+    const thr = (rev ? input.brake : input.throttle) * (this.components.roof>0 && this.components.roof<1 ? 0 : 1);
+    this.load = thr;
     const brk = rev ? input.throttle : input.brake;
 
     // --- alusta ja kuormansiirto -------------------------------------------
@@ -239,94 +254,48 @@ export class Vehicle {
     const L = spec.wheelbase;
     const staticFront = spec.mass * G * spec.cgToRear / L;
     const staticRear = spec.mass * G * spec.cgToFront / L;
-    const df = 0.5 * AIR * spec.downforce * speed * speed;
+    const df = 0.5 * AIR * (spec.downforce+0.38*this.components.spoiler) * speed * speed;
 
     const longShift = spec.mass * this.accelLong * spec.cgHeight / L;
     const latShift = spec.mass * this.accelLat * spec.cgHeight / spec.trackWidth;
-    const frontRoll = latShift * spec.rollBalance;
-    const rearRoll = latShift * (1 - spec.rollBalance);
+    const fzF = clamp(staticFront - longShift + df*0.42, 0, staticFront+staticRear+df);
+    const fzR = staticFront+staticRear+df-fzF;
+    const [fl,fr,rl,rr] = this.wheels;
+    const barF = (fl.jounce-fr.jounce)*5200;
+    const barR = (rl.jounce-rr.jounce)*3600;
+    const frontRoll = clamp(latShift*spec.rollBalance-barF,-fzF/2,fzF/2);
+    const rearRoll = clamp(latShift*(1-spec.rollBalance)-barR,-fzR/2,fzR/2);
+    fl.load = fzF/2+frontRoll; fr.load = fzF-fl.load;
+    rl.load = fzR/2+rearRoll; rr.load = fzR-rl.load;
 
-    const fzF = Math.max(0, staticFront - longShift + df * 0.42);
-    const fzR = Math.max(0, staticRear + longShift + df * 0.58);
-    const loads = [
-      Math.max(0, fzF * 0.5 - frontRoll),
-      Math.max(0, fzF * 0.5 + frontRoll),
-      Math.max(0, fzR * 0.5 - rearRoll),
-      Math.max(0, fzR * 0.5 + rearRoll)
-    ];
-
-    // --- voimansiirto -------------------------------------------------------
     const ratio = this.driveRatio;
-    const rearOmega = (this.wheels[WHEEL_RL].omega + this.wheels[WHEEL_RR].omega) * 0.5;
-    const gearedRpm = Math.abs(rearOmega * ratio) * 60 / (2 * Math.PI);
-
+    this.gearedRpm = Math.abs((rl.omega+rr.omega)*0.5*ratio)*60/(2*Math.PI);
     this.clutch = input.clutch;
-    // Alle noin 8 km/h kytkin luistaa itsestään, jotta moottori ei sammu.
-    const creepBlend = clamp(1 - Math.abs(rearOmega) * spec.wheelRadius / 2.4, 0, 1);
-    const slip = this.gear === 0 ? 1 : Math.max(this.clutch, creepBlend);
-
-    // Vaihdon aikana kierrokset seuraavat edelleen välitystä (kuten oikeassa autossa
-    // kytkimen kiinni palatessa) - vain vääntö katkaistaan erikseen.
-    const freeTarget = lerp(spec.idle, spec.redline * 0.97, thr);
-    this.gearedRpm = gearedRpm;
-    const engaged = Math.max(spec.idle, gearedRpm);
-    const blended = lerp(engaged, Math.max(freeTarget, engaged * (1 - slip)), slip);
-    const rpmRate = slip > 0.5 ? 9.5 : 22;
-    this.rpm += (blended - this.rpm) * Math.min(1, rpmRate * h);
-    this.rpm = clamp(this.rpm, spec.idle * 0.85, spec.redline + 250);
-
-    if (this.rpm >= spec.redline) {
-      this.limiterTimer = 0.07;
-      if (thr > 0.5) this.backfire = Math.max(this.backfire, 1);
+    const slip = Math.max(Math.abs(rl.slipRatio),Math.abs(rr.slipRatio));
+    let traction=1;
+    if (tires.tcs && thr>0.05) traction = clamp(1-Math.max(0,slip-tires.tcs)*9-espOver*6,0.04,1);
+    // Launch control hands torque back to the driver on turn-in or a clutch kick.
+    if (!tires.tcs && !input.handbrake && this.clutch<0.05 && this.dual) {
+      const desire = clamp(Math.abs(input.steer)*4+Math.max(0,Math.abs(this.sideSlip)-0.13)*1.6,0,1);
+      const target = 0.095 + desire*0.49;
+      traction *= clamp(1-(slip-target)*7,0.015,1);
     }
-    this.limiterTimer = Math.max(0, this.limiterTimer - h);
-
-    let engineTorque = torqueAt(spec.torqueCurve, this.rpm) * spec.powerLimit;
-    const engineBrake = 12 + this.rpm * 0.0065;
-    engineTorque = engineTorque * thr - engineBrake * (1 - thr);
-    if (this.limiterTimer > 0) engineTorque = Math.min(engineTorque, -engineBrake * 0.5);
-    if (this.shiftTimer > 0) engineTorque = 0;
-
-    // Kytkinpotku: kytkimen nopea vapautus korkeilla kierroksilla antaa vääntöpiikin,
-    // joka on driftaajan tapa katkaista takapään pito.
-    let kick = 0;
-    if (this.prevClutch > 0.6 && input.clutch < 0.25 && this.rpm > spec.idle * 2.4) {
-      kick = spec.engineInertia * (this.rpm - engaged) * 0.35;
+    if (spec.tcs && !input.handbrake) traction *= clamp(1-(slip-0.22)*2.2,0.15,1);
+    if (this.rpm >= spec.redline && this.limiterTimer<=0) {
+      this.limiterTimer=0.07;
+      if (thr>0.5) this.backfire=1;
     }
-    this.prevClutch = input.clutch;
+    this.limiterTimer=Math.max(0,this.limiterTimer-h);
+    const shift=clamp(1-this.shiftTimer/this.shiftTime,0,1);
+    const yawTarget=clamp(this.steerAngle*vLon/L,-1.45,1.45);
+    transmit(this.power,h,thr,this.clutch,ratio,this.oldRatio,shift,+this.dual,rl.omega,rr.omega,
+      spec.wheelInertia,spec.engineInertia,torqueAt(spec.torqueCurve,this.rpm)*spec.powerLimit,
+      spec.idle,spec.redline,(spec.engine.layout==='w16'?1.1:0)+0.29*spec.upgrades.turbo,
+      spec.lsdLock,(yawTarget-this.yawRate)*(tires.tcs?1:0.16),traction,this.limiterTimer,speed);
+    this.rpm=this.power.rpm;
+    this.ventPeak=Math.max(this.ventPeak,this.power.vent);
+    const driveEach=this.power.drive*0.5, lockTorque=this.power.bias;
 
-    let driveTorque = (engineTorque + kick) * ratio * 0.9 * (1 - this.clutch * 0.92);
-    if (this.gear === 0) driveTorque = 0;
-
-    // Rengassarjan oma luistonesto: kisarenkailla se on paljon aggressiivisempi
-    // kuin auton oma tcs, ja se on paalla riippumatta auton varustelusta.
-    if (tires.tcs !== undefined && thr > 0.05) {
-      const kappa = Math.max(
-        Math.abs(this.wheels[WHEEL_RL].slipRatio),
-        Math.abs(this.wheels[WHEEL_RR].slipRatio)
-      );
-      if (kappa > tires.tcs) driveTorque *= clamp(1 - (kappa - tires.tcs) * 9, 0.05, 1);
-      // Kulman ollessa auki kaasu leikataan lisaa: ilman tata kasijarrusta
-      // aloitetun liu'un saa yllapidettya pelkalla kaasulla.
-      if (espOver > 0) driveTorque *= clamp(1 - espOver * 6, 0.05, 1);
-    }
-
-    // Luistonesto leikkaa vääntöä jos takarenkaat karkaavat.
-    if (spec.tcs && thr > 0.05 && !input.handbrake) {
-      const kappa = Math.max(
-        Math.abs(this.wheels[WHEEL_RL].slipRatio),
-        Math.abs(this.wheels[WHEEL_RR].slipRatio)
-      );
-      if (kappa > 0.22) driveTorque *= clamp(1 - (kappa - 0.22) * 2.2, 0.15, 1);
-    }
-
-    // Tasauspyörästö: vääntöä siirtyy nopeammalta pyörältä hitaammalle.
-    const dOmega = this.wheels[WHEEL_RL].omega - this.wheels[WHEEL_RR].omega;
-    const lockCap = Math.abs(driveTorque) * 0.55 + 260;
-    const lockTorque = spec.lsdLock * lockCap * Math.tanh(dOmega * 0.55);
-    const driveEach = driveTorque * 0.5;
-
-    // --- rengasvoimat -------------------------------------------------------
     let sumFx = 0, sumFz = 0, sumM = 0;
     const brakeF = spec.brakeTorque * spec.brakeBalance * brk;
     const brakeR = spec.brakeTorque * (1 - spec.brakeBalance) * brk;
@@ -335,8 +304,10 @@ export class Vehicle {
 
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
-      w.load = loads[i];
-      w.steer = w.front ? this.steerAngle : 0;
+      const nominal = (w.front ? staticFront : staticRear)*0.5;
+      suspension(w,h,w.load,nominal,+w.front,Math.sign(w.px),this.steerAngle,spec.tune.camber,spec.upgrades.suspension);
+      const turn = Math.tan(this.steerAngle);
+      w.steer = w.toe + (w.front ? Math.atan2(turn*L,L-turn*w.px) : 0);
 
       const wheelSurf = world ? world.sample(
         this.x + (w.px * cy + w.pz * sy),
@@ -354,7 +325,7 @@ export class Vehicle {
       const tLat = wLat * cs - wLon * ss;
 
       const R = spec.wheelRadius;
-      const vRef = Math.max(Math.abs(tLon), 2.4);
+      const vRef = Math.max(Math.abs(tLon), 3.8, w.load*R*R*18*h/(1.32*spec.wheelInertia));
       const slipLong = (tLon - w.omega * R) / vRef;
       const slipLat = tLat / vRef;
       w.slipRatio = slipLong;
@@ -368,19 +339,15 @@ export class Vehicle {
         * (input.handbrake && !w.front ? (tires.handbrakeMu !== undefined ? tires.handbrakeMu : 0.86) : 1)
         * (1 - this.damage * 0.12);
       // Kuormariippuvainen kitka: rengas menettää suhteellista pitoa kuorman kasvaessa.
-      const loadFactor = 1.06 - 0.055 * (w.load / 3600);
-      const fmax = mu * loadFactor * w.load;
-      const f = tireCurve(sn, tires.tail) * fmax;
-
-      const fLon = sn > 1e-5 ? -f * sxn / sn : 0;
-      const fLat = sn > 1e-5 ? -f * syn / sn : 0;
+      contact(w,h,w.load,nominal,-slipLong,Math.atan(slipLat),tLon,tLat,w.omega*R,
+        mu*(w.arm>=.99 ? .015 : 1-w.arm*0.65),this.components.water,+!!tires.tcs,+!!w.onRoad,+this.winter);
+      const fLon=w.longitudinal, fLat=w.lateral;
       w.slipSpeed = Math.hypot(tLon - w.omega * R, tLat);
       w.saturation = clamp(sn, 0, 4);
 
-      // Pyörän pyörimisdynamiikka. Vetävillä pyörillä moottorin hitaus näkyy
-      // välityssuhteen neliöllä kerrottuna - jaettuna kahdelle vetävälle pyörälle.
+      // Moottorin hitaus on jo huomioitu kytkimen impulssissa.
       const driven = !w.front && this.gear !== 0;
-      const Iw = spec.wheelInertia + (driven ? spec.engineInertia * ratio * ratio * (1 - this.clutch) * 0.5 : 0);
+      const Iw = spec.wheelInertia;
       let torque = -fLon * R;
       if (driven) torque += driveEach + (i === WHEEL_RL ? -lockTorque : lockTorque);
       w.omega += torque / Iw * h;
@@ -403,11 +370,11 @@ export class Vehicle {
       w.fx = bx; w.fy = bz;
       sumFx += bx;
       sumFz += bz;
-      sumM += w.pz * bx - w.px * bz;
+      sumM += w.pz * bx - w.px * bz + w.mz;
     }
 
     // --- ilmanvastus, vierintävastus, mäki --------------------------------
-    const drag = 0.5 * AIR * spec.dragArea * speed;
+    const drag = 0.5 * AIR * (spec.dragArea+0.12*this.components.spoiler) * speed;
     sumFz -= drag * vLon;
     sumFx -= drag * vLat;
     const rollRes = 0.013 * spec.mass * G;
@@ -436,8 +403,12 @@ export class Vehicle {
 
     // Vakautuksen momentti: pyrkii kaantamaan auton takaisin kulkusuuntaan.
     // Merkki on mitattu, ei paatelty - katso drift-testi scratchpadissa.
+    if (this.dual && !input.handbrake && Math.abs(input.steer)<0.02) {
+      const centre = 1-clamp((Math.abs(this.sideSlip)-0.08)*11,0,1);
+      sumM += (this.sideSlip*42-this.yawRate*10.4)*spec.inertia*centre;
+    }
     if (espOver > 0) {
-      sumM -= this.espSign * espOver * tires.espYaw * spec.mass * Math.max(6, speed);
+      sumM += this.espSign * espOver * tires.espYaw * spec.mass * Math.max(6, speed);
       sumM -= this.yawRate * tires.espDamp * spec.inertia;
     }
 
@@ -471,7 +442,7 @@ export class Vehicle {
       return;
     }
     if (this.gear === 0) { if (input.throttle > 0.1) this.gear = 1; return; }
-    const rpm = Math.max(this.gearedRpm || 0, spec.idle);
+    const rpm = Math.max(Math.min(this.gearedRpm || 0, Math.abs(fwd)/spec.wheelRadius*this.driveRatio*11.4), spec.idle);
     const up = spec.redline * 0.93;
     const down = spec.redline * 0.42;
     if (rpm > up && this.gear < spec.gears.length) this.shiftUp();
@@ -483,7 +454,7 @@ export class Vehicle {
     const spec = this.spec;
     for (const w of this.wheels) {
       w.spin += w.omega * dt;
-      const target = clamp(w.load / (spec.mass * G * 0.5), 0.1, 1.6);
+      const target = clamp(0.5+w.jounce*4.5,0.02,0.98);
       w.compression += (target - w.compression) * Math.min(1, 8 * dt);
     }
     const targetPitch = clamp(-this.accelLong * 0.011, -0.09, 0.09);
@@ -501,6 +472,13 @@ export class Vehicle {
       this.vx -= (1 + restitution) * vn * nx;
       this.vz -= (1 + restitution) * vn * nz;
       const impact = Math.abs(vn);
+      if (impact>2.2) {
+        const c=Math.cos(this.yaw), sn=Math.sin(this.yaw);
+        const x=-nx*c+nz*sn, z=-nx*sn-nz*c;
+        const w=this.wheels[(z<0?2:0)+(x>0?1:0)];
+        collideBody(this.components,this.power,w,impact,this.spec.mass,restitution,x,z);
+        this.crashId++;
+      }
       this.vx *= 0.86; this.vz *= 0.86;
       this.yawRate *= 0.55;
       this.damage = Math.min(1, this.damage + impact * 0.012);

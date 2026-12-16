@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b0c10">
 <title>Fastidrift - driftipeli selaimessa</title>
-<meta name="description" content="Selaimessa pyörivä driftipeli: seitsemän autoa, neljä rataa, oikea rengasfysiikka, talli ja viritysosat. Ei latauksia, ei asennusta.">
+<meta name="description" content="Selaimessa pyörivä driftipeli: viisi autoa, avoin kaupunki, oikea rengasfysiikka, talli ja viritysosat. Ei latauksia, ei asennusta.">
 <link rel="icon" href="/favicon.ico">
-<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./style.css?v=8">
 </head>
 <body>
 <div id="app">
@@ -15,6 +15,25 @@
 
   <!-- Ajonäkymän mittaristo -->
   <div id="hud" class="hidden">
+    <canvas id="fdGlass" width="768" height="384" hidden></canvas>
+    <div id="instruments">
+      <button id="fdToggle" type="button" aria-controls="fdPanel" aria-expanded="false">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 16a9 9 0 1 1 18 0v2H3zm9-3 5-6M6 11l2 1m10-1-2 1M12 5v2"/><circle cx="12" cy="14" r="1.6"/></svg>
+        <span>Auto</span><kbd>V</kbd>
+      </button>
+      <span id="fdStatus"></span>
+      <section id="fdPanel" aria-label="Auton toiminnot ja telemetria" hidden>
+        <h3 id="fdDiag">Kori ja voimansiirto</h3>
+        <div id="fdSwitches"></div>
+        <dl><dt>Moottori</dt><dd id="fdEngine"></dd>
+        <dt>Vetolinja</dt><dd id="fdGear"></dd>
+        <dt>Siipi / isku</dt><dd id="fdAero"></dd></dl>
+        <h3>Renkaat <small>°C &nbsp; / &nbsp; bar &nbsp; / &nbsp; kuluma</small></h3>
+        <div id="fdAxle"><div>EV <b></b></div><div>EO <b></b></div><div>TV <b></b></div><div>TO <b></b></div></div>
+        <button id="fdPerf" type="button" aria-pressed="false">Dynaaminen tarkkuus · tavoite 120 fps</button>
+        <output id="fdMs"></output>
+      </section>
+    </div>
     <div class="hud-top">
       <div class="panel score-panel">
         <div class="score-label">PISTEET</div>
@@ -67,7 +86,7 @@
     <section class="screen active" id="screen-main">
       <div class="brand">
         <h1>FASTI<span>DRIFT</span></h1>
-        <p class="tagline">Rengasfysiikkaa, savua ja kulmia. Suoraan selaimessa.</p>
+        <p class="tagline">Paina ajossa V. Kokeile sadetta ja seuraa renkaita kierros kierrokselta.</p>
       </div>
       <nav class="main-nav">
         <button class="big" data-go="tracks">AJA</button>
@@ -78,7 +97,7 @@
       <div class="stat-strip" id="mainStats"></div>
       <div class="menu-foot">
         <span id="carLabel"></span>
-        <span class="build">v7</span>
+        <span class="build">v8</span>
         <span class="money">&euro; <b id="moneyMain">0</b></span>
       </div>
     </section>
@@ -203,6 +222,6 @@
   <div id="loading"><div class="spinner"></div><span>Ladataan rataa...</span></div>
 </div>
 
-<script type="module" src="./js/main.js"></script>
+<script type="module" src="./js/main.js?v=8"></script>
 </body>
 </html>

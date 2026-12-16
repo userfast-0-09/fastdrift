@@ -1,5 +1,7 @@
 # Fastidrift
 
+**Versio 8** · Avaa ajossa **Auto** tai paina **V**. Sade kytkeytyy N:llä, pyyhkimet B:llä ja ajovalot L:llä. Katso [uudet toiminnot, laskentamallit ja testit](ENGINE.md). Alla olevat ajomittaukset ja tekniikan kuvaukset koskevat aiempaa versiota.
+
 Selaimessa pyörivä driftipeli osoitteessa `/drift/`. Ei latauksia, ei asennusta,
 ei ulkoisia riippuvuuksia ajon aikana - Three.js on paketoitu mukaan ja kaikki
 tekstuurit, automallit ja äänet generoidaan koodista.

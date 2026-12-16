@@ -1,3 +1,4 @@
+import {coachwork} from './coachwork.js';
 // Auton 3D-malli generoidaan koodista: korin siluetti syntyy poikkileikkausrenkaista,
 // jotka yhdistetään putkeksi. Näin jokainen korimalli saa oman muotonsa ilman
 // mallitiedostoja, ja väri sekä vanteet voidaan vaihtaa lennossa tallissa.
@@ -199,7 +200,8 @@ export function buildCar(spec, paint = {}) {
   group.add(shell);
 
   const matte = paint.finish === 'matte';
-  const paintMat = new THREE.MeshStandardMaterial({
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    ior:1.5, clearcoat:matte?0.31:1, clearcoatRoughness:matte?0.4:0.105,
     color: new THREE.Color(paint.body || spec.body.color),
     metalness: matte ? 0.25 : 0.55,
     roughness: matte ? 0.62 : 0.16,
@@ -226,13 +228,15 @@ export function buildCar(spec, paint = {}) {
   const discMat = new THREE.MeshStandardMaterial({ color: 0x7c8189, metalness: 0.95, roughness: 0.42 });
 
   const extraGeos = [];
-  let beltline, exhausts;
+  let beltline, exhausts, body, cabin;
+  const wing=[];
 
   if (shape.formula) {
     const f = buildFormula(shell, spec, { paintMat, darkMat, chromeMat });
     beltline = f.beltline;
     exhausts = f.exhausts;
     extraGeos.push(...f.geos);
+    wing.push(...shell.children.filter(m=>m.position.y>.85 && m.position.z < -L*.3));
   } else {
     beltline = H * 0.56;
     const sillY = beltline * shape.sill;
@@ -262,7 +266,16 @@ export function buildCar(spec, paint = {}) {
       return f;
     };
 
-    const bodyRings = shape.body.map(([t, wS, hS]) => {
+    const profiles=[];
+    shape.body.forEach((entry,k)=>{
+      if(k){
+        const last=shape.body[k-1];
+        const n=Math.ceil((entry[0]-last[0])*26);
+        for(let i=1;i<n;i++)profiles.push(entry.map((x,j)=>last[j]+(x-last[j])*i/n));
+      }
+      profiles.push(entry);
+    });
+    const bodyRings = profiles.map(([t, wS, hS]) => {
       const z = -L / 2 + t * L;
       const bump = archBump(z);
       return {
@@ -279,7 +292,7 @@ export function buildCar(spec, paint = {}) {
       return Math.max(...ys) < sillY ? 1 : 0;
     });
     extraGeos.push(bodyGeo);
-    const body = new THREE.Mesh(bodyGeo, [paintMat, darkMat, paintMat]);
+    body = new THREE.Mesh(bodyGeo, [paintMat, darkMat, paintMat]);
     body.castShadow = true;
     shell.add(body);
 
@@ -287,7 +300,7 @@ export function buildCar(spec, paint = {}) {
     const [c0, c1] = shape.cabin;
     const [r0, r1] = shape.roof;
     const cabinRings = [];
-    const steps = 14;
+    const steps = 24;
     for (let i = 0; i <= steps; i++) {
       const t = c0 + (c1 - c0) * (i / steps);
       let up;
@@ -310,7 +323,7 @@ export function buildCar(spec, paint = {}) {
       return (Math.min(...ys) > lim && flat) ? 2 : 0;
     });
     extraGeos.push(cabinGeo);
-    const cabin = new THREE.Mesh(cabinGeo, [glassMat, darkMat, shape.darkRoof ? carbonMat : paintMat]);
+    cabin = new THREE.Mesh(cabinGeo, [glassMat, darkMat, shape.darkRoof ? carbonMat : paintMat]);
     cabin.castShadow = true;
     shell.add(cabin);
 
@@ -375,6 +388,7 @@ export function buildCar(spec, paint = {}) {
     put(new THREE.BoxGeometry(tailW * 1.6, 0.16, 0.28), carbonMat, 0, 0.20, -L / 2 + 0.09, [-0.25, 0, 0]);
 
     // --- siipi -------------------------------------------------------------
+    const wingStart=shell.children.length;
     const deckY = bodyTopAt(0.04);
     if (shape.wing === 'gt') {
       put(new THREE.BoxGeometry(W * 1.0, 0.05, 0.40), carbonMat, 0, deckY + 0.46, -L / 2 + 0.30, [-0.17, 0, 0]);
@@ -387,6 +401,7 @@ export function buildCar(spec, paint = {}) {
       put(new THREE.BoxGeometry(tailW * 1.68, 0.035, 0.18), paintMat, 0, deckY + 0.02, -L / 2 + 0.15);
     }
 
+    wing.push(...shell.children.slice(wingStart));
     // --- peilit ja pakoputket ----------------------------------------------
     for (const sx of [-1, 1]) {
       const mz = -L / 2 + L * (shape.cabin[1] - 0.05);
@@ -462,10 +477,13 @@ export function buildCar(spec, paint = {}) {
     wheels.push({ pivot, spinner });
   }
 
+  const systems=coachwork(shell,spec,shape,body,cabin,wing,paintMat,glassMat,darkMat,extraGeos);
   group.userData = {
+    systems,
     paintMat, rimMat, tailMat, headMat, glassMat,
     wheels, exhausts, beltline,
     dispose() {
+      systems.dispose();
       for (const g of extraGeos) if (g && g.dispose) g.dispose();
       [paintMat, glassMat, darkMat, carbonMat, chromeMat, rimMat, tireMat,
         headMat, tailMat, discMat, caliperMat].forEach((m) => m.dispose());
@@ -483,6 +501,7 @@ function smoothstep(x) {
 export function syncCarModel(model, vehicle, dt) {
   const spec = vehicle.spec;
   const ud = model.userData;
+  ud.systems.update(vehicle);
   model.position.set(vehicle.x, vehicle.y, vehicle.z);
   model.rotation.set(vehicle.pitch, vehicle.yaw, vehicle.roll);
 
@@ -493,9 +512,11 @@ export function syncCarModel(model, vehicle, dt) {
     const travel = (1 - w.compression) * 0.06;
     m.pivot.position.set(w.px, spec.wheelRadius + travel, w.pz);
     m.pivot.rotation.y = w.steer;
+    m.pivot.rotation.z = -w.camber+w.arm*Math.sign(w.px)*0.63;
     m.spinner.rotation.x = w.spin;
   }
 
+  ud.headMat.emissiveIntensity=vehicle.components.lamps?2.45:.08;
   const braking = vehicle.brakeLight ? 1.9 : 0.45;
   ud.tailMat.emissiveIntensity += (braking - ud.tailMat.emissiveIntensity) * Math.min(1, dt * 14);
 }

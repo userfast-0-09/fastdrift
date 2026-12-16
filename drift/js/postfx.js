@@ -1,3 +1,4 @@
+import {Reflections} from './reflections.js';
 // Jälkikäsittely: hehku, värikorjaus, vinjetti ja nopeussumennus.
 //
 // Pino on RenderPass -> Bloom -> OutputPass -> Grade. Hehku lasketaan lineaarisessa
@@ -79,6 +80,8 @@ export class PostFX {
     this.composer = new EffectComposer(renderer);
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
+    this.reflections=new Reflections(this.composer);
+    this.composer.addPass(this.reflections);
 
     const size = renderer.getSize(new THREE.Vector2());
     // Kynnys 1.0 = vain aidot HDR-kirkkaudet (valot, aurinko) hehkuvat. Matalampi
@@ -128,14 +131,18 @@ export class PostFX {
   }
 
   setSize(w, h) {
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
-    this.bloom.setSize(w, h);
   }
 
-  render() { this.composer.render(); }
+  render() {
+    if(this.enabled)this.composer.render();
+    else this.renderer.render(this.renderPass.scene,this.renderPass.camera);
+  }
 
   dispose() {
     this.composer.dispose();
     this.bloom.dispose();
+    this.reflections.dispose();
   }
 }

@@ -7,7 +7,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { WallSet } from './walls.js';
 import { LATrafficAndPedestrianManager } from './latraffic.js';
-import { Districts } from './districts.js';
+import { Districts } from './districts.js?v=8';
 import { asphaltTexture, concreteTexture, groundTexture, buildingTexture, toTexture } from './textures.js';
 
 function rng(seed) {
@@ -268,7 +268,7 @@ export class City {
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geo.setIndex(idx);
       geo.computeVertexNormals();
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.93, metalness: 0.02 });
+      const mat = new THREE.MeshStandardMaterial({ userData:{asphalt:true}, map: tex, roughness: 0.93, metalness: 0.02 });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.receiveShadow = true;
       this.group.add(mesh);
@@ -309,7 +309,7 @@ export class City {
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         geo.setIndex(idx);
         geo.computeVertexNormals();
-        const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.93, metalness: 0.02 });
+        const mat = new THREE.MeshStandardMaterial({ userData:{asphalt:true}, map: tex, roughness: 0.93, metalness: 0.02 });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.receiveShadow = true;
         this.group.add(mesh);
@@ -319,7 +319,7 @@ export class City {
 
     // Risteyslaatat peittävät ristiin menevät viivat, ja suojatiet piirretään päälle.
     const interTex = toTexture(asphaltTexture('#33363c', 12), 3);
-    const interMat = new THREE.MeshStandardMaterial({ map: interTex, roughness: 0.93 });
+    const interMat = new THREE.MeshStandardMaterial({ userData:{asphalt:true}, map: interTex, roughness: 0.93 });
     const pos = [], uv = [], idx = [];
     let v = 0;
     for (let i = 0; i < this.xs.length; i++) {

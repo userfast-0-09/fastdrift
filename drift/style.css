@@ -565,3 +565,33 @@ kbd {
 @media (hover: none) {
   .big:hover { transform: skewX(-7deg); }
 }
+
+/* On-board controls */
+#fdGlass {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#instruments {position:absolute;z-index:5;left:max(14px,env(safe-area-inset-left));top:112px;pointer-events:auto;font:12px var(--sans)}
+#instruments [hidden] {display:none}
+#instruments kbd {font:600 11px var(--mono);color:#abbbcc;border:1px solid #ffffff36;border-radius:4px;padding:2px 4px;line-height:1}
+#fdToggle {display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:720;padding:8px 11px;border:1px solid #ffffff29;background:#0b0e14ed;border-radius:6px}
+#fdStatus {color:#ffd27f;font:700 12px var(--mono);margin-left:10px;text-shadow:0 1px 5px #090a0d}
+#fdPanel {width:min(360px,92vw);max-height:calc(100dvh - 174px);overflow:auto;overscroll-behavior:contain;margin-top:6px;padding:14px;background:#0b0e14f5;border:1px solid #ffffff20;border-radius:9px;box-shadow:0 9px 35px #0005}
+#fdPanel h3 {font-size:13px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
+#fdPanel small,#fdPanel dt {color:#acb9c9;font-weight:500}
+#fdSwitches,#fdAxle {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#fdPanel button {background:#202631;display:flex;align-items:center;gap:8px;border-radius:5px;font:600 12px var(--sans);min-height:37px;padding:6px 9px}
+#fdPanel button:disabled {opacity:.4}
+#fdPanel button:hover:enabled {background:#323e50}
+#fdPanel button[aria-pressed=true] {background:#193c36;color:#68f0c2;box-shadow:inset 3px 0 #35dcac}
+#fdPanel dl {display:grid;grid-template-columns:auto 1fr;gap:7px 4px;border-block:1px solid #fff2;margin:13px 0;padding:13px 0}
+#fdPanel dd {margin:0;text-align:right;font:12px var(--mono)}
+#fdAxle>div {background:#161b23;border-radius:4px;padding:8px;color:#93a5b8;font:11px var(--mono)}
+#fdAxle b {color:#fff;font-weight:550;float:right;white-space:pre}
+#fdPanel .fault,#fdAxle .fault b {color:#ff8268}
+#fdPerf {margin-top:12px;justify-content:center;width:100%}
+#fdMs {display:block;text-align:center;padding-top:10px;color:#c4cbd7;font:11px var(--mono)}
+@media(max-height:610px),(max-width:660px) {
+  #instruments {top:86px}
+  #fdPanel {max-height:calc(100dvh - 141px);padding:10px}
+  #fdToggle {padding:6px 9px}
+  #fdPanel dd {font-size:11px}
+}
+@media(pointer:coarse){#instruments kbd{display:none}}
