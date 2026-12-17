@@ -1,4 +1,4 @@
-import {coachwork} from './coachwork.js';
+import {coachwork} from './coachwork.js?v=81';
 // Auton 3D-malli generoidaan koodista: korin siluetti syntyy poikkileikkausrenkaista,
 // jotka yhdistetään putkeksi. Näin jokainen korimalli saa oman muotonsa ilman
 // mallitiedostoja, ja väri sekä vanteet voidaan vaihtaa lennossa tallissa.
@@ -91,7 +91,7 @@ const SHAPES = {
   sedan: {
     body: [[0, .85, .86], [.06, .96, .96], [.18, 1, 1], [.38, 1, 1], [.56, 1, 1], [.70, 1, .98],
       [.78, .99, .90], [.88, .97, .85], [.96, .90, .77], [1, .80, .65]],
-    cabin: [0.20, 0.72], roof: [0.30, 0.62], cabinW: 0.88,
+    cabin: [0.168, 0.76], roof: [0.35, 0.575], cabinW: 0.88,
     flare: 0.055, sill: 0.28, wing: 'lip', light: 'slim', tail: 'split',
     grille: { w: 0.58, h: 0.40, y: 0.46 }
   },
@@ -203,13 +203,13 @@ export function buildCar(spec, paint = {}) {
   const paintMat = new THREE.MeshPhysicalMaterial({
     ior:1.5, clearcoat:matte?0.31:1, clearcoatRoughness:matte?0.4:0.105,
     color: new THREE.Color(paint.body || spec.body.color),
-    metalness: matte ? 0.25 : 0.55,
-    roughness: matte ? 0.62 : 0.16,
+    metalness: matte ? 0.18 : 0.42,
+    roughness: matte ? 0.62 : 0.22,
     envMapIntensity: matte ? 0.9 : 2.1
   });
   const glassMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(0x121722), metalness: 0.4, roughness: 0.05,
-    transparent: true, opacity: 0.72, envMapIntensity: 3.0
+    transparent: true, opacity: 0.91, envMapIntensity: 1.15
   });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x14151a, roughness: 0.62, metalness: 0.35, envMapIntensity: 0.9 });
   const carbonMat = new THREE.MeshStandardMaterial({ color: 0x1b1d23, roughness: 0.34, metalness: 0.6, envMapIntensity: 1.4 });
@@ -275,15 +275,34 @@ export function buildCar(spec, paint = {}) {
       }
       profiles.push(entry);
     });
+    // Place vertices along the actual wheel opening. The arch is part of the
+    // sheet metal, so it remains attached when a corner takes a hit.
+    const radius=spec.wheelRadius;
+    for(const axle of [axleF,axleR]){
+      for(let j=0;j<=12;j++){
+        const t=.5+(axle+radius*1.14*Math.cos(j*Math.PI/12))/L;
+        const i=shape.body.findIndex(a=>a[0]>t);
+        if(i<1 || profiles.some(q=>Math.abs(q[0]-t)<.001))continue;
+        const a=shape.body[i-1],b=shape.body[i];
+        profiles.push(a.map((x,k)=>x+(b[k]-x)*(t-a[0])/(b[0]-a[0])));
+      }
+    }
+    profiles.sort((a,b)=>a[0]-b[0]);
     const bodyRings = profiles.map(([t, wS, hS]) => {
       const z = -L / 2 + t * L;
-      const bump = archBump(z);
-      return {
-        z,
-        top: beltline * hS,
-        pts: roundedSection(W / 2 * wS * (1 + shape.flare * bump), 0.15, beltline * hS,
-          Math.min(0.17, W * 0.11), 24, 0.78 - 0.17 * bump, 1)
-      };
+      const bump = archBump(z), top=beltline*hS;
+      const pts=roundedSection(W*.5*wS*(1+shape.flare*bump), .15, top,
+          Math.min(.13,W*.08),24,.91,1);
+      const dz=Math.min(Math.abs(z-axleF),Math.abs(z-axleR));
+      const gap=Math.min(top-.03,radius*1.03+Math.sqrt(Math.max(0,(radius*1.14)**2-dz*dz)));
+      if(dz<radius*1.18){
+        for(const v of pts){
+          if(v.y>=gap)continue;
+          const weight=Math.min(1,(gap-v.y)/.032)*Math.min(1,(radius*1.18-dz)/.02);
+          v.x+=weight*(Math.sign(v.x)*(spec.trackWidth*.5-.155)-v.x);
+        }
+      }
+      return {z,top,pts};
     });
     // Alin kolmannes maalataan tummaksi: puskurit, helmat ja kynnykset ovat
     // oikeassakin autossa lähes aina mustaa muovia tai hiilikuitua.
@@ -300,15 +319,15 @@ export function buildCar(spec, paint = {}) {
     const [c0, c1] = shape.cabin;
     const [r0, r1] = shape.roof;
     const cabinRings = [];
-    const steps = 24;
+    const steps = 36;
     for (let i = 0; i <= steps; i++) {
       const t = c0 + (c1 - c0) * (i / steps);
       let up;
-      if (t < r0) up = smoothstep((t - c0) / Math.max(0.001, r0 - c0));
-      else if (t > r1) up = 1 - smoothstep((t - r1) / Math.max(0.001, c1 - r1)) * 0.94;
+      if (t < r0) up = 1-Math.pow(1-(t-c0)/(r0-c0),1.48);
+      else if (t > r1) up = 1-Math.pow((t-r1)/(c1-r1),1.34);
       else up = 1;
-      const w = W / 2 * (shape.cabinW + 0.10 * up);
-      const top = beltline + (H - beltline) * (0.24 + 0.76 * up);
+      const w = W / 2 * (shape.cabinW + .034);
+      const top = beltline + (H - beltline) * (0.013 + 0.975 * up);
       cabinRings.push({
         z: -L / 2 + t * L, top,
         pts: roundedSection(w, beltline - 0.02, top, 0.11, 24, 1, 0.86)
@@ -319,8 +338,13 @@ export function buildCar(spec, paint = {}) {
     const cabinGeo = buildTube(cabinRings, (ra, rb, i, j) => {
       const ys = [ra.pts[i].y, ra.pts[j].y, rb.pts[i].y, rb.pts[j].y];
       const lim = Math.min(roofLimit(ra), roofLimit(rb));
-      const flat = Math.abs(ra.pts[i].x) < W * 0.30 && Math.abs(ra.pts[j].x) < W * 0.30;
-      return (Math.min(...ys) > lim && flat) ? 2 : 0;
+      const side=Math.abs(ra.pts[i].x+ra.pts[j].x)*.5;
+      const t=.5+(ra.z+rb.z)/(2*L);
+      if(Math.min(...ys)>lim && t>r0-.012 && t<r1+.012)return 2;
+      if(side>W*.304 && (t<c0+.065 || t>c1-.037))return 2;
+      if(side>W*.333 && Math.min(...ys)>lim && (t<r0 || t>r1))return 2;
+      if(side>W*.30 && Math.abs(t-(r0+r1)*.5)<.013)return 1;
+      return Math.max(...ys)<beltline+.038 ? 1:0;
     });
     extraGeos.push(cabinGeo);
     cabin = new THREE.Mesh(cabinGeo, [glassMat, darkMat, shape.darkRoof ? carbonMat : paintMat]);
@@ -360,19 +384,47 @@ export function buildCar(spec, paint = {}) {
       }
     }
 
-    if (shape.tail === 'bar') {
-      put(new THREE.BoxGeometry(tailW * 1.72, 0.075, 0.06), tailMat, 0, tailTop * 0.80, -L / 2 - 0.01);
-    } else {
-      for (const sx of [-1, 1]) {
-        put(new THREE.BoxGeometry(tailW * 0.62, 0.11, 0.07), tailMat,
-          sx * tailW * 0.5, tailTop * 0.78, -L / 2 - 0.01);
-      }
+    const rear=-L*.5;
+    // Smoked rear fascia and a two-level LED light signature.
+    put(new THREE.BoxGeometry(tailW*1.89,.155,.05),darkMat,0,tailTop*.765,rear-.01);
+    for(const sx of [-1,1]){
+      const x=sx*tailW*.59;
+      put(new THREE.BoxGeometry(tailW*.64,.034,.052),tailMat,x,tailTop*.819,rear-.037);
+      put(new THREE.BoxGeometry(tailW*.46,.018,.052),tailMat,x+sx*.068,tailTop*.744,rear-.037);
+      put(new THREE.BoxGeometry(.046,.089,.061),tailMat,sx*tailW*.882,tailTop*.78,rear-.036);
+      put(new THREE.BoxGeometry(.14,.032,.016),tailMat,sx*tailW*.79,.272,rear-.041);
+      put(new THREE.BoxGeometry(.015,.102,.22),carbonMat,sx*tailW*.44,.153,rear);
+      put(new THREE.BoxGeometry(.017,.117,.24),carbonMat,sx*tailW*.25,.151,rear);
     }
+    if(shape.tail==='bar')put(new THREE.BoxGeometry(tailW*.62,.018,.05),tailMat,0,tailTop*.819,rear-.035);
+    put(new THREE.BoxGeometry(.108,.029,.03),chromeMat,0,tailTop*.76,rear-.04);
+    put(new THREE.BoxGeometry(.51,.131,.045),darkMat,0,tailTop*.51,rear-.027);
+    const bits={F:[31,16,30,16,16],A:[14,17,31,17,17],S:[15,16,14,1,30],
+      T:[31,4,4,4,4],I:[14,4,4,4,14],D:[30,17,17,17,30],R:[30,17,30,18,17]};
+    const pixels=new Uint8Array(64*12*4);
+    for(let y=0;y<12;y++)for(let x=0;x<64;x++){
+      const row=Math.floor((10-y)/2),letter='FASTIDRIFT'[Math.floor((x-2)/6)];
+      const mask=bits[letter]?.[row]||0;
+      const lit=((mask<<((x-2)%6))&16)&&y!==0;
+      pixels.set(lit?[225,244,247,255]:[12,19,32,255],(64*y+x)*4);
+    }
+    const plateTex=new THREE.DataTexture(pixels,64,12);
+    plateTex.colorSpace=THREE.SRGBColorSpace;plateTex.magFilter=THREE.NearestFilter;plateTex.needsUpdate=true;
+    const plateMat=new THREE.MeshBasicMaterial({map:plateTex,toneMapped:false});
+    extraGeos.push(plateTex,plateMat);
+    put(new THREE.PlaneGeometry(.48,.12),plateMat,0,tailTop*.51,rear-.051,[0,Math.PI,0]);
 
     // --- säleikkö, puskurit, helmat ----------------------------------------
     const gr = shape.grille;
     put(new THREE.BoxGeometry(noseW * gr.w * 2, gr.h * beltline, gr.horseshoe ? 0.07 : 0.06),
       darkMat, 0, beltline * gr.y, L / 2 + 0.005);
+    for(let i=0;i<4;i++){
+      put(new THREE.BoxGeometry(noseW*gr.w*1.88,.008,.015),carbonMat,0,beltline*(gr.y+gr.h*(i-1.5)*.212),L*.5+.039);
+    }
+    for(const sx of [-1,1]){
+      put(new THREE.BoxGeometry(noseW*.225,.135,.052),darkMat,sx*noseW*.793,.22,L*.5+.001);
+      put(new THREE.BoxGeometry(noseW*.16,.018,.022),headMat,sx*noseW*.785,.255,L*.5+.024);
+    }
     if (gr.horseshoe) {
       // Hevosenkengän kaari kootaan kahdesta kromilistasta säleikön reunoille.
       for (const sx of [-1, 1]) {
@@ -404,7 +456,7 @@ export function buildCar(spec, paint = {}) {
     wing.push(...shell.children.slice(wingStart));
     // --- peilit ja pakoputket ----------------------------------------------
     for (const sx of [-1, 1]) {
-      const mz = -L / 2 + L * (shape.cabin[1] - 0.05);
+      const mz = -L / 2 + L * (shape.cabin[1] - 0.10);
       put(new THREE.BoxGeometry(0.10, 0.03, 0.04), darkMat, sx * (W * 0.42), beltline + 0.07, mz);
       put(new THREE.BoxGeometry(0.15, 0.075, 0.09), paintMat, sx * (W * 0.485), beltline + 0.09, mz);
     }
@@ -415,6 +467,7 @@ export function buildCar(spec, paint = {}) {
     const pipeX = shape.tail === 'bar' ? [0.16, 0.30] : [0.24];
     for (const sx of [-1, 1]) {
       for (const px of pipeX) {
+        put(new THREE.CylinderGeometry(.044,.045,.024,16),darkMat,sx*W*px,.235,-L*.5-.084,[Math.PI/2,0,0]);
         const p = new THREE.Mesh(pipeGeo, chromeMat);
         p.rotation.x = Math.PI / 2;
         p.position.set(sx * W * px, 0.235, -L / 2 - 0.01);
@@ -428,58 +481,64 @@ export function buildCar(spec, paint = {}) {
   const R = spec.wheelRadius;
   const wheels = [];
   const tireW = shape.formula ? 0.38 : Math.max(0.22, W * 0.135);
-  const tireGeo = new THREE.CylinderGeometry(R, R, tireW, 28);
-  const rimGeo = new THREE.CylinderGeometry(R * 0.74, R * 0.74, tireW * 0.92, 24);
-  const hubGeo = new THREE.CylinderGeometry(R * 0.22, R * 0.22, tireW * 0.98, 12);
-  const spokeGeo = new THREE.BoxGeometry(0.038, R * 1.34, 0.055);
-  const discGeo = new THREE.CylinderGeometry(R * 0.62, R * 0.62, 0.028, 20);
-  const caliperGeo = new THREE.BoxGeometry(0.07, 0.20, 0.11);
+  // Annular tire, recessed brake disc and open spokes. A closed cylinder
+  // would occlude the hub and brake disc even at a grazing angle.
+  const tube=(points,n=40)=>new THREE.LatheGeometry(points.map(([r,y])=>new THREE.Vector2(r*R,y*tireW)),n);
+  const tireGeo=tube([[.7,-.48],[.89,-.5],[.98,-.444],[1,-.38],[1,.38],[.98,.444],[.89,.5],[.7,.48],[.7,-.48]]);
+  const rimGeo=tube([[.664,.50],[.66,.44],[.685,-.31],[.73,-.32],[.74,.47],[.718,.512],[.664,.50]]);
+  const hubGeo = new THREE.CylinderGeometry(R * 0.18, R * 0.20, .046, 20);
+  const spokeGeo = new THREE.BoxGeometry(.022, R*.60,.036);
+  const discGeo = new THREE.CylinderGeometry(R * 0.60, R * 0.60, 0.028, 32);
+  const caliperGeo = new THREE.BoxGeometry(0.058, R*.73, R*.23);
   extraGeos.push(tireGeo, rimGeo, hubGeo, spokeGeo, discGeo, caliperGeo);
-
-  // Tumma kaari kotelon reunaan: se rajaa aukon ja saa renkaan näyttämään
-  // istuvan korin sisällä eikä leijuvan sen vieressä.
-  if (!shape.formula) {
-    const archGeo = new THREE.TorusGeometry(R * 1.16, 0.035, 6, 16, Math.PI * 0.92);
-    extraGeos.push(archGeo);
-    for (let i = 0; i < 4; i++) {
-      const sx = i % 2 === 0 ? -1 : 1;
-      const pz = i < 2 ? spec.cgToFront : -spec.cgToRear;
-      const arch = new THREE.Mesh(archGeo, darkMat);
-      arch.rotation.set(0, Math.PI / 2, Math.PI * 0.04);
-      arch.position.set(sx * (spec.trackWidth / 2 + tireW * 0.42), R * 0.06, pz);
-      group.add(arch);
+  const spokePositions=[];
+  const transform=new THREE.Matrix4(),rotation=new THREE.Quaternion();
+  for(let j=0;j<10;j++){
+    const a=2*Math.PI*j/10;
+    rotation.setFromAxisAngle(new THREE.Vector3(1,0,0),a-.13);
+    transform.compose(new THREE.Vector3(0,Math.cos(a)*R*.426,Math.sin(a)*R*.426),rotation,new THREE.Vector3(1,1,1));
+    const pos=spokeGeo.getAttribute('position');
+    for(const idx of spokeGeo.index.array){
+      const v=new THREE.Vector3().fromBufferAttribute(pos,idx).applyMatrix4(transform);
+      spokePositions.push(v.x,v.y,v.z);
     }
   }
-
-  for (let i = 0; i < 4; i++) {
-    const pivot = new THREE.Group();
-    const spinner = new THREE.Group();
-    const tire = new THREE.Mesh(tireGeo, tireMat);
-    tire.rotation.z = Math.PI / 2;
-    tire.castShadow = true;
-    const rim = new THREE.Mesh(rimGeo, rimMat);
-    rim.rotation.z = Math.PI / 2;
-    const hub = new THREE.Mesh(hubGeo, rimMat);
-    hub.rotation.z = Math.PI / 2;
-    spinner.add(tire, rim, hub);
-    // Kymmenen puolaa: nykyaikaisen vanteen tunnistaa tiheästä puolituksesta.
-    for (let s = 0; s < 10; s++) {
-      const spoke = new THREE.Mesh(spokeGeo, rimMat);
-      spoke.rotation.x = (s / 10) * Math.PI;
-      spinner.add(spoke);
+  const spokes=new THREE.BufferGeometry();
+  spokes.setAttribute('position',new THREE.Float32BufferAttribute(spokePositions,3));
+  spokes.computeVertexNormals();extraGeos.push(spokes);
+  for (let i=0;i<4;i++) {
+    const sx=i%2===0?-1:1;
+    const pivot=new THREE.Group(),spinner=new THREE.Group();
+    function part(parent,geo,mat,depth,rotate=true){
+      const mesh=new THREE.Mesh(geo,mat);mesh.position.x=sx*tireW*depth;
+      if(rotate)mesh.rotation.z=-sx*Math.PI/2;
+      parent.add(mesh);return mesh;
     }
-    const disc = new THREE.Mesh(discGeo, discMat);
-    disc.rotation.z = Math.PI / 2;
-    const caliper = new THREE.Mesh(caliperGeo, caliperMat);
-    caliper.position.set(0, R * 0.5, 0.02);
-    pivot.add(disc, caliper, spinner);
-    group.add(pivot);
-    wheels.push({ pivot, spinner });
+    part(spinner,tireGeo,tireMat,0).castShadow=true;
+    part(spinner,rimGeo,rimMat,.03);
+    part(spinner,hubGeo,rimMat,.482);
+    part(spinner,spokes,rimMat,.46,false);
+    part(pivot,discGeo,discMat,.186);
+    part(pivot,caliperGeo,caliperMat,.278,false).position.z=-R*.461;
+    pivot.add(spinner);group.add(pivot);
+    wheels.push({pivot,spinner});
   }
+  // Diffuse tyre and underbody contact remains visible with shadow maps off.
+  const shadowGeo=new THREE.PlaneGeometry(W*1.58,L*1.24);
+  const shadowMat=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2,
+    vertexShader:`varying vec2 p;
+      void main(){p=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec2 p;
+      void main(){vec2 a=abs(p);float v=length(max(a-vec2(.41,.57),0.)*vec2(2.27,2.7));
+      gl_FragColor=vec4(.008,.01,.014,(1.-smoothstep(.23,1.,v))*.79);}`
+  });
+  const shadow=new THREE.Mesh(shadowGeo,shadowMat);shadow.rotation.x=-Math.PI*.5;shadow.position.y=.044;
+  shadow.renderOrder=-5;group.add(shadow);extraGeos.push(shadowGeo,shadowMat);
 
   const systems=coachwork(shell,spec,shape,body,cabin,wing,paintMat,glassMat,darkMat,extraGeos);
   group.userData = {
-    systems,
+    systems,shadow,
     paintMat, rimMat, tailMat, headMat, glassMat,
     wheels, exhausts, beltline,
     dispose() {
@@ -503,7 +562,8 @@ export function syncCarModel(model, vehicle, dt) {
   const ud = model.userData;
   ud.systems.update(vehicle);
   model.position.set(vehicle.x, vehicle.y, vehicle.z);
-  model.rotation.set(vehicle.pitch, vehicle.yaw, vehicle.roll);
+  model.rotation.set(vehicle.pitch, vehicle.yaw, vehicle.roll,'YXZ');
+  ud.shadow.rotation.set(-Math.PI*.5-vehicle.pitch,0,-vehicle.roll,'ZXY');
 
   for (let i = 0; i < 4; i++) {
     const w = vehicle.wheels[i];
@@ -517,6 +577,6 @@ export function syncCarModel(model, vehicle, dt) {
   }
 
   ud.headMat.emissiveIntensity=vehicle.components.lamps?2.45:.08;
-  const braking = vehicle.brakeLight ? 1.9 : 0.45;
+  const braking = vehicle.brakeLight ? 3.9 : vehicle.components.lamps ? 1.6 : .88;
   ud.tailMat.emissiveIntensity += (braking - ud.tailMat.emissiveIntensity) * Math.min(1, dt * 14);
 }

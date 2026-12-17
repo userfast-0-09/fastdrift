@@ -5,7 +5,7 @@
 // kaltevuuden. Seinät ovat janoja, jotka indeksoidaan hilaan törmäystestiä varten.
 
 import * as THREE from '../vendor/three.module.min.js';
-import { City } from './city.js?v=8';
+import { City } from './city.js?v=81';
 import {
   asphaltTexture, groundTexture, curbTexture, concreteTexture, buildingTexture, toTexture
 } from './textures.js';

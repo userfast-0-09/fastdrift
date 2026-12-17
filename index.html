@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b0c10">
-<title>Fastidrift - driftipeli selaimessa</title>
+<title>Fastidrift 8.1 · Los Angeles</title>
 <meta name="description" content="Selaimessa pyörivä driftipeli: viisi autoa, avoin kaupunki, oikea rengasfysiikka, talli ja viritysosat. Ei latauksia, ei asennusta.">
-<link rel="icon" href="/favicon.ico">
-<link rel="stylesheet" href="./style.css?v=8">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css?v=81">
 </head>
 <body>
 <div id="app">
@@ -84,22 +84,21 @@
   <!-- Valikot -->
   <div id="menu">
     <section class="screen active" id="screen-main">
-      <div class="brand">
-        <h1>FASTI<span>DRIFT</span></h1>
-        <p class="tagline">Paina ajossa V. Kokeile sadetta ja seuraa renkaita kierros kierrokselta.</p>
-      </div>
-      <nav class="main-nav">
-        <button class="big" data-go="tracks">AJA</button>
-        <button class="big" data-go="garage">TALLI</button>
-        <button class="big" data-go="settings">ASETUKSET</button>
-        <button class="big ghost" data-go="help">OHJEET</button>
+      <header class="mast">
+        <div class="brand"><h1>FASTI<span>DRIFT</span></h1><span class="build">v8.1</span></div>
+        <div class="balance"><span id="renderMode" hidden>Kevyt näkymä</span><span class="money"><b id="moneyMain">0</b> €</span></div>
+      </header>
+      <nav class="main-nav" aria-label="Päävalikko">
+        <button class="race" data-go="tracks"><span>AJA</span><svg viewBox="0 0 32 22" aria-hidden="true"><path d="M1 11h29m-10-10 10 10-10 10"/></svg></button>
+        <button id="rainRun" class="night-run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15a4.5 4.5 0 0 1-.7-8.94A6.2 6.2 0 0 1 17 7a4 4 0 0 1 1 8M9 13l-2 5m7-5-3 8m7-3-1 3"/></svg><span>Sadeajo<small>Los Angeles · vapaa ajo</small></span></button>
+        <button data-go="garage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 21V7l10-4 10 4v14M6 21V10h12v11M6 14h12M6 18h12"/></svg>Talli</button>
+        <button data-go="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h5m5 0h8M3 12h10m5 0h3M3 18h4m5 0h9"/><circle cx="10.5" cy="6" r="2.5"/><circle cx="15.5" cy="12" r="2.5"/><circle cx="9.5" cy="18" r="2.5"/></svg>Asetukset</button>
+        <button data-go="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2Q12 12 12 14m0 2v1"/></svg>Ohjeet</button>
       </nav>
-      <div class="stat-strip" id="mainStats"></div>
-      <div class="menu-foot">
-        <span id="carLabel"></span>
-        <span class="build">v8</span>
-        <span class="money">&euro; <b id="moneyMain">0</b></span>
-      </div>
+      <footer class="menu-foot">
+        <div class="stat-strip" id="mainStats"></div>
+        <button id="activeCar" data-go="garage"><small>VALITTU AUTO</small><span id="carLabel"></span></button>
+      </footer>
     </section>
 
     <section class="screen" id="screen-tracks">
@@ -166,6 +165,9 @@
               <li><kbd>Q</kbd> <kbd>E</kbd><span>Vaihteet manuaalilla</span></li>
               <li><kbd>T</kbd><span>Renkaat: drift / kisapito</span></li>
               <li><kbd>C</kbd><span>Kamera</span></li>
+              <li><kbd>V</kbd><span>Auto ja telemetria</span></li>
+              <li><kbd>N</kbd> <kbd>B</kbd> <kbd>L</kbd><span>Sade, pyyhkimet ja valot</span></li>
+              <li><kbd>1–4</kbd> <kbd>K</kbd><span>Ovet, luukut ja katto paikallaan</span></li>
               <li><kbd>R</kbd><span>Palauta radalle</span></li>
               <li><kbd>Esc</kbd><span>Tauko</span></li>
             </ul>
@@ -222,6 +224,6 @@
   <div id="loading"><div class="spinner"></div><span>Ladataan rataa...</span></div>
 </div>
 
-<script type="module" src="./js/main.js?v=8"></script>
+<script type="module" src="./js/main.js?v=81"></script>
 </body>
 </html>

@@ -1,3 +1,4 @@
+import {facade,frond,lights} from './streets.js?v=81';
 // Avoin kaupunki: ruutukaava-katuverkko, korttelit rakennuksineen ja siviililiikenne.
 //
 // Kadut ovat akselien suuntaisia, joten ajopinnan voi laskea analyyttisesti sen sijaan
@@ -8,7 +9,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { WallSet } from './walls.js';
 import { LATrafficAndPedestrianManager } from './latraffic.js';
 import { Districts } from './districts.js?v=8';
-import { asphaltTexture, concreteTexture, groundTexture, buildingTexture, toTexture } from './textures.js';
+import { asphaltTexture, concreteTexture, groundTexture, toTexture } from './textures.js';
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -41,6 +42,13 @@ function roadTexture(lanesEachWay, seed) {
   const lanes = lanesEachWay * 2;
   const laneW = W / lanes;
 
+  // Rubber darkens the two common wheel paths in each lane.
+  for(let k=0;k<lanes;k++)for(const d of [-1,1]){
+    const x=(k+.5+d*.19)*laneW;
+    const g=ctx.createLinearGradient(x-9,0,x+9,0);
+    g.addColorStop(0,'#06091200');g.addColorStop(.48,'#01051357');g.addColorStop(1,'#06091200');
+    ctx.fillStyle=g;ctx.fillRect(x-9,0,18,H);
+  }
   // Keskiviiva kaksoiskeltaisena: vastaantuleva liikenne erottuu heti.
   ctx.strokeStyle = '#d8b13a';
   ctx.lineWidth = 3;
@@ -227,6 +235,7 @@ export class City {
     this.districts = new Districts(this);
     this.group.add(this.districts.group);
     this.buildProps();
+    lights(this);
     this.walls.index();
   }
 
@@ -294,13 +303,13 @@ export class City {
       if (vSegs.length) mk(lanes, major ? 3 : 8, 0.012, vSegs);
       if (hSegs.length) {
         const tex = toTexture(roadTexture(lanes, major ? 4 : 9), 1);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
         const pos = [], uv = [], idx = [];
         let v = 0;
         for (const s of hSegs) {
           pos.push(s.x0, 0.01, s.z0, s.x1, 0.01, s.z0, s.x0, 0.01, s.z1, s.x1, 0.01, s.z1);
-          uv.push(0, 0, s.rep, 0, 0, 1, s.rep, 1);
+          uv.push(0, 0, 0, s.rep, 1, 0, 1, s.rep);
           idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
           v += 4;
         }
@@ -395,7 +404,7 @@ export class City {
   }
 
   buildBlocks() {
-    const tex = toTexture(concreteTexture(3, '#9a9da3'), 1);
+    const tex = toTexture(concreteTexture(3, this.def.env==='rainy'?'#565762':'#8c8987'), 1);
     const pos = [], uv = [], idx = [];
     let v = 0;
     this.blocks = [];
@@ -405,7 +414,7 @@ export class City {
         if (b.w < 8 || b.h < 8) continue;
         this.blocks.push(b);
         pos.push(b.x0, 0.06, b.z0, b.x1, 0.06, b.z0, b.x0, 0.06, b.z1, b.x1, 0.06, b.z1);
-        const r = b.w / 12, q = b.h / 12;
+        const r = b.w / 3.2, q = b.h / 3.2;
         uv.push(0, 0, r, 0, 0, q, r, q);
         idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
         v += 4;
@@ -427,21 +436,18 @@ export class City {
 
   buildBuildings() {
     const rand = this.rand;
-    const facades = [
-      toTexture(buildingTexture(11, false), 1),
-      toTexture(buildingTexture(27, false), 1),
-      toTexture(buildingTexture(43, false), 1)
-    ];
     const geo = new THREE.BoxGeometry(1, 1, 1);
-    const meshes = facades.map((t) => {
-      const mat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.82, metalness: 0.08 });
-      const im = new THREE.InstancedMesh(geo, mat, 240);
-      im.castShadow = true;
-      im.receiveShadow = true;
-      im.count = 0;
-      this.disposables.push(mat, t);
+    const night=this.def.env==='rainy';
+    const meshes=[0,1,2].map(k=>{
+      const mat=facade(k,night,this.disposables);
+      const im=new THREE.InstancedMesh(geo,mat,240);
+      im.castShadow=im.receiveShadow=true;im.count=0;this.disposables.push(im);
       return im;
     });
+    const details=new THREE.InstancedMesh(geo,new THREE.MeshStandardMaterial({color:0x364355,roughness:.53}),720);
+    const bands=new THREE.InstancedMesh(geo,new THREE.MeshBasicMaterial(),720);
+    const bandColors=[new THREE.Color(1.7,.45,.18),new THREE.Color(.15,.83,1.64),new THREE.Color(1.6,.18,.42)];
+    let detailCount=0;
     const d = new THREE.Object3D();
 
     for (const b of this.blocks) {
@@ -467,8 +473,16 @@ export class City {
         d.updateMatrix();
         im.setMatrixAt(im.count, d.matrix);
         im.count++;
+        const roofH=Math.min(5,hgt*.095);
+        d.position.y=hgt+roofH*.5;
+        d.scale.set(w*.66,roofH,dp*.71);d.updateMatrix();
+        details.setMatrixAt(detailCount,d.matrix);
+        d.position.y=hgt-.53;d.scale.set(w+.15,.23,dp+.15);d.updateMatrix();
+        bands.setMatrixAt(detailCount,d.matrix);bands.setColorAt(detailCount,bandColors[mi]);detailCount++;
       }
     }
+    details.count=bands.count=detailCount;this.group.add(details,bands);
+    this.disposables.push(details,bands,details.material,bands.material);
     for (const im of meshes) { im.instanceMatrix.needsUpdate = true; this.group.add(im); }
     this.disposables.push(geo);
   }
@@ -494,10 +508,8 @@ export class City {
     // Palmut boulevardien varsille - ilman niitä tämä ei ole Los Angeles.
     const trunkGeo = new THREE.CylinderGeometry(0.16, 0.30, 9.5, 6);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6d5a44, roughness: 0.95 });
-    const frondGeo = new THREE.ConeGeometry(0.42, 3.6, 5, 1, true);
-    const frondMat = new THREE.MeshStandardMaterial({
-      color: 0x3f6b34, roughness: 0.9, side: THREE.DoubleSide
-    });
+    const {geo:frondGeo,mat:frondMat,tex:leaf}=frond();
+    this.disposables.push(leaf);
     const spots = [];
     for (let i = 0; i < this.xs.length; i++) {
       if (!this.majorV[i]) continue;
@@ -518,7 +530,7 @@ export class City {
 
     const n = Math.min(spots.length, 420);
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, n);
-    const fronds = new THREE.InstancedMesh(frondGeo, frondMat, n * 5);
+    const fronds = new THREE.InstancedMesh(frondGeo, frondMat, n * 8);
     const d = new THREE.Object3D();
     let f = 0;
     for (let k = 0; k < n; k++) {
@@ -526,14 +538,14 @@ export class City {
       const s = 0.85 + rand() * 0.5;
       d.position.set(x, 4.8 * s, z);
       d.scale.set(s, s, s);
-      d.rotation.set((rand() - 0.5) * 0.09, rand() * 3, (rand() - 0.5) * 0.09);
+      d.rotation.set(0,rand()*3,0);
       d.updateMatrix();
       trunks.setMatrixAt(k, d.matrix);
-      for (let q = 0; q < 5; q++) {
-        const a = (q / 5) * Math.PI * 2 + rand();
-        d.position.set(x + Math.cos(a) * 1.5 * s, 9.4 * s, z + Math.sin(a) * 1.5 * s);
-        d.rotation.set(Math.PI * 0.62 * Math.cos(a) * -1, a, Math.PI * 0.62 * Math.sin(a));
-        d.scale.set(s, s, s);
+      for (let q = 0; q < 8; q++) {
+        const a=q*Math.PI*.25+rand()*.28;
+        d.position.set(x,9.42*s,z);
+        d.rotation.set(0,a,(q%2?.24:-.22)+rand()*.1,'YXZ');
+        d.scale.set(s,s,s);
         d.updateMatrix();
         fronds.setMatrixAt(f++, d.matrix);
       }
@@ -542,7 +554,7 @@ export class City {
     trunks.castShadow = true;
     fronds.castShadow = true;
     this.group.add(trunks, fronds);
-    this.disposables.push(trunkGeo, trunkMat, frondGeo, frondMat);
+    this.disposables.push(trunks,fronds,trunkGeo, trunkMat, frondGeo, frondMat);
   }
 
   // -- ajonaikainen --------------------------------------------------------

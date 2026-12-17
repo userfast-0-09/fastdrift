@@ -1,25 +1,27 @@
+import {panorama} from './panorama.js?v=81';
+import {LightView} from './light.js?v=81';
 import {Cockpit} from './cockpit.js';
-import {atmosphere} from './finish.js';
+import {atmosphere,StreetProbe} from './finish.js?v=81';
 // Pelin runko: renderöinti, kamerat, ajotilan logiikka ja mittariston piirto.
 
 import * as THREE from '../vendor/three.module.min.js';
 import { buildSpec, CAR_BY_ID } from './cars.js';
 import { Vehicle } from './vehicle.js?v=8';
-import { createTrack, TRACK_BY_ID } from './tracks.js?v=8';
+import { createTrack, TRACK_BY_ID } from './tracks.js?v=81';
 import { DriftScorer } from './scoring.js';
 import { Effects } from './fx.js';
-import { buildCar, syncCarModel } from './carmodel.js?v=8';
+import { buildCar, syncCarModel } from './carmodel.js?v=81';
 import { Input } from './input.js';
 import { Minimap } from './minimap.js';
 import { GameAudio } from './audio.js?v=8';
-import { UI } from './ui.js';
-import { PostFX } from './postfx.js?v=8';
+import { UI } from './ui.js?v=81';
+import { PostFX } from './postfx.js?v=81';
 import { loadSave, persist, persistNow, ensureCarState, recordRun } from './save.js';
 
 const ENVIRONMENTS = {
   day: {
-    top: '#3f7fd8', horizon: '#c9dcf0', ground: '#3a3f46',
-    sun: [0.45, 0.72, 0.3], sunColor: 0xfff3dd, sunIntensity: 2.6,
+    top: '#2c65a5', horizon: '#ffe1b7', ground: '#383e48',
+    sun: [0.83, 0.44, 0.29], sunColor: 0xffdeae, sunIntensity: 3.65,
     ambient: 0x9fb4cc, ambientIntensity: 0.85,
     fog: 0xb9cadd, fogDensity: 0.0024, exposure: 1.0,
     look: { tint: 0xfff8ee, vignette: 0.5, saturation: 1.12, contrast: 1.09 }
@@ -32,11 +34,17 @@ const ENVIRONMENTS = {
     look: { tint: 0xffe2c4, vignette: 0.62, saturation: 1.18, contrast: 1.08 }
   },
   la: {
-    top: '#2f74c8', horizon: '#f4c98d', ground: '#4a4640',
-    sun: [-0.5, 0.42, 0.62], sunColor: 0xffd9a8, sunIntensity: 3.2,
+    top: '#2e5992', horizon: '#ffac74', ground: '#423942',
+    sun: [-0.39, 0.23, 0.89], sunColor: 0xffbd82, sunIntensity: 4.1,
     ambient: 0xa9bcd4, ambientIntensity: 1.1,
     fog: 0xd9c6ac, fogDensity: 0.0011, exposure: 1.02,
     look: { tint: 0xfff2dd, vignette: 0.46, saturation: 1.16, contrast: 1.08 }
+  },
+  rainy: {
+    top:'#060e29',horizon:'#976375',ground:'#0f1822',sun:[-.2,.23,.9],
+    sunColor:0xb9ccff,sunIntensity:1.55,ambient:0x9caede,ambientIntensity:1.13,
+    fog:0x665473,fogDensity:.0048,exposure:1.26,
+    look:{tint:0xd9eaff,vignette:.76,saturation:1.22,contrast:1.065}
   },
   night: {
     top: '#05070f', horizon: '#111a2c', ground: '#0a0c12',
@@ -72,7 +80,7 @@ function skyCanvas(env) {
   ctx.fillRect(0, 0, W, H);
 
   const sun = env.sun;
-  const az = Math.atan2(sun[0], sun[2]);
+  const az = Math.atan2(sun[2], sun[0]);
   const el = Math.asin(Math.max(-1, Math.min(1, sun[1])));
   const sx = ((az / (Math.PI * 2) + 0.5) % 1) * W;
   const sy = (0.5 - el / Math.PI) * H;
@@ -85,6 +93,14 @@ function skyCanvas(env) {
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, W, H);
 
+  if(env===ENVIRONMENTS.studio) {
+    // Softbox strips and sunset rim light in the reflected environment.
+    for(const [x,y,w,h,tint] of [[45,369,390,29,'#f8fcff'],[602,444,280,48,'#ffb180'],
+        [935,354,820,18,'#c7e6ff'],[1480,466,364,31,'#ffc399'],[395,175,827,59,'#edfaff']]){
+      ctx.fillStyle=tint;ctx.fillRect(x,y,w,h);
+    }
+    return c;
+  }
   if (env === ENVIRONMENTS.night) {
     ctx.fillStyle = '#fff';
     for (let i = 0; i < 900; i++) {
@@ -107,6 +123,17 @@ function skyCanvas(env) {
     }
     ctx.globalAlpha = 1;
   }
+  // Multiple ridgelines contribute both to the horizon and the paint reflections.
+  for(let i=0;i<4;i++){
+    ctx.fillStyle=['#a96a7255','#87577677','#45456399','#292f45a1'][i];
+    ctx.beginPath();ctx.moveTo(0,H*.53);
+    for(let x=0;x<=W;x+=2){
+      const a=2*Math.PI*x/W;
+      const shape=14*Math.sin(a*7+i)+9*Math.sin(a*24-i*4)+3*Math.cos(a*67+2*i)+1.4*Math.cos(a*153);
+      ctx.lineTo(x,H*.50-41+i*13+shape*(1-.12*i));
+    }
+    ctx.lineTo(W,H*.53);ctx.fill();
+  }
   return c;
 }
 
@@ -114,13 +141,18 @@ class Game {
   constructor() {
     this.state = loadSave();
     this.canvas = document.getElementById('scene');
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: this.canvas, antialias: true, powerPreference: 'high-performance', stencil: false
-    });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    const opts={antialias:true,alpha:false,powerPreference:'high-performance',stencil:false};
+    const gl=this.canvas.getContext('webgl2',opts);
+    if(gl){
+      this.renderer = new THREE.WebGLRenderer({...opts,canvas:this.canvas,context:gl});
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    }else{
+      this.light=new LightView(this.canvas);
+      document.getElementById('renderMode').hidden=false;
+    }
 
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.25, 1600);
     this.camPos = new THREE.Vector3(0, 4, -10);
@@ -138,8 +170,8 @@ class Game {
     this.toastPool = [];
 
     this.buildShowroom();
-    this.post = new PostFX(this.renderer, this.showroom.scene, this.camera, this.state.settings.quality);
-    this.post.setLook(ENVIRONMENTS.studio.look);
+    if(this.renderer)this.post = new PostFX(this.renderer, this.showroom.scene, this.camera, this.state.settings.quality);
+    this.post?.setLook(ENVIRONMENTS.studio.look);
     this.cockpit = new Cockpit(this);
     this.ui = new UI(this);
     this.bindInput();
@@ -225,11 +257,11 @@ class Game {
     const tex = new THREE.CanvasTexture(canvas);
     tex.mapping = THREE.EquirectangularReflectionMapping;
     tex.colorSpace = THREE.SRGBColorSpace;
-    const rt = this.pmrem.fromEquirectangular(tex);
+    const rt = this.pmrem?.fromEquirectangular(tex);
     scene.background = tex;
-    scene.environment = rt.texture;
+    scene.environment = rt?.texture||null;
     scene.fog = new THREE.FogExp2(env.fog, env.fogDensity);
-    this.renderer.toneMappingExposure = env.exposure;
+    if(this.renderer)this.renderer.toneMappingExposure = env.exposure;
 
     const sun = new THREE.DirectionalLight(env.sunColor, env.sunIntensity);
     sun.position.set(env.sun[0] * 220, env.sun[1] * 220, env.sun[2] * 220);
@@ -262,29 +294,22 @@ class Game {
     this.showroom.lights.sun.shadow.camera.top = 12;
     this.showroom.lights.sun.shadow.camera.bottom = -12;
 
-    const platGeo = new THREE.CylinderGeometry(4.9, 5.2, 0.3, 64);
-    const platMat = new THREE.MeshStandardMaterial({ color: 0x161922, metalness: 0.6, roughness: 0.3 });
-    const plat = new THREE.Mesh(platGeo, platMat);
-    plat.position.y = -0.15;
-    plat.receiveShadow = true;
-    scene.add(plat);
-
-    const ringGeo = new THREE.TorusGeometry(5.05, 0.045, 8, 96);
-    const ringMat = new THREE.MeshStandardMaterial({ color: 0xff2e63, emissive: 0xff2e63, emissiveIntensity: 3 });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = Math.PI / 2;
-    scene.add(ring);
-
+    this.studioBackdrop=new THREE.CanvasTexture(document.createElement('canvas'));
+    this.studioBackdrop.colorSpace=THREE.SRGBColorSpace;
+    scene.background=this.studioBackdrop;
+    scene.fog=null;
     for (const [x, z, color, power] of [[7, 5, 0x8fc0ff, 220], [-8, 3, 0xff9a70, 180], [0, -9, 0xffffff, 160]]) {
       const p = new THREE.PointLight(color, power, 34, 2);
       p.position.set(x, 6, z);
       scene.add(p);
     }
 
-    this.showroomAngle = 0.6;
+    this.showroomAngle = -0.32;
+    this.showroomClock=0;
     this.showroomDrag = null;
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.view !== 'showroom') return;
+      this.showroomTurned=true;
       this.showroomDrag = { x: e.clientX, a: this.showroomAngle };
     });
     window.addEventListener('pointermove', (e) => {
@@ -312,6 +337,7 @@ class Game {
       const pz = i < 2 ? spec.cgToFront : -spec.cgToRear;
       model.userData.wheels[i].pivot.position.set(px, spec.wheelRadius, pz);
     }
+    model.userData.headMat.emissiveIntensity=1.55;
     this.showroom.scene.add(model);
     this.showroomModel = model;
     this.showroomSpec = spec;
@@ -319,9 +345,10 @@ class Game {
 
   // ----------------------------------------------------------------- radat
 
-  loadTrack(trackId) {
+  loadTrack(trackId,rainStart=false) {
     if (this.track) {
       this.world.scene.remove(this.track.group);
+      this.probe?.dispose();
       this.atmo.dispose();
       this.track.dispose();
       this.effects.dispose();
@@ -329,7 +356,8 @@ class Game {
       if (this.world.lights.tex) this.world.lights.tex.dispose();
       if (this.world.lights.rt) this.world.lights.rt.dispose();
     }
-    const def = TRACK_BY_ID[trackId];
+    const selected = TRACK_BY_ID[trackId];
+    const def = rainStart ? {...selected,env:'rainy'} : selected;
     const scene = new THREE.Scene();
     const lights = this.applyEnvironment(scene, def.env);
     this.world = { scene, lights, def };
@@ -357,6 +385,7 @@ class Game {
     for (let i = 0; i < 4; i++) this.vehicle.wheels[i].index = i;
     this.carModel = buildCar(this.spec, cs.paint);
     scene.add(this.carModel);
+    if(this.renderer)this.probe=new StreetProbe(this.renderer,this.carModel);
 
     this.vehicle.switches=def.env==='night'?32:0;
     this.cockpit.open(false);
@@ -371,13 +400,14 @@ class Game {
     this.applyQuality();
   }
 
-  startRun(trackId) {
+  startRun(trackId,rainStart=false) {
+    this.rainStart=!!rainStart;
     this.lastTrackId = trackId;
     const loading = document.getElementById('loading');
     loading.classList.remove('done');
     // Latausruutu ehtii näkyviin ennen kuin radan rakennus jumittaa säikeen.
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      this.loadTrack(trackId);
+      this.loadTrack(trackId,this.rainStart);
       this.resetRun();
       loading.classList.add('done');
       this.ui.show('none');
@@ -392,8 +422,14 @@ class Game {
   resetRun() {
     const spawn = this.track.spawnPoint();
     const spawnY = this.track.sample(spawn.x, spawn.z).height;
+    this.probe?.reset();
     this.vehicle.reset(spawn.x, spawn.z, spawn.yaw);
     this.vehicle.y = spawnY;
+    if(this.rainStart) {
+      this.vehicle.rain=1;
+      this.vehicle.components.water=.94;
+      this.vehicle.switches|=this.spec.body.shape==='formula'?32:96;
+    }
     this.scorer.reset();
     this.effects.clear();
     const def = this.world.def;
@@ -422,6 +458,7 @@ class Game {
   respawn() {
     if (!this.vehicle || this.mode !== 'driving') return;
     const p = this.track.respawnNear(this.vehicle.x, this.vehicle.z);
+    this.probe?.reset();
     this.vehicle.reset(p.x, p.z, p.yaw);
     this.vehicle.y = this.track.sample(p.x, p.z).height;
     this.scorer.breakCombo('reset');
@@ -478,7 +515,7 @@ class Game {
   // se johtaisi edestakaiseen heilahteluun juuri rajan tuntumassa. Kun pelaaja
   // valitsee laadun itse, automatiikka ei enaa puutu asiaan.
   governQuality(dt) {
-    if (this.qualityLocked || this.mode !== 'driving') return;
+    if (this.light || this.qualityLocked || this.mode !== 'driving') return;
     const q = this.state.settings.quality;
     if (q === 'low') return;
     this.slowFor = this.fpsAvg < 45 ? (this.slowFor || 0) + dt : 0;
@@ -500,6 +537,7 @@ class Game {
     const q = this.state.settings.quality;
     const dpr = window.devicePixelRatio || 1;
     const cap = q === 'low' ? 1 : q === 'medium' ? 1.35 : 2;
+    if(this.light){this.resize();return;}
     this.renderer.setPixelRatio(Math.min(dpr, cap)*(this.cockpit?.scale??1));
     this.renderer.shadowMap.enabled = this.state.settings.shadows && q !== 'low';
     if (this.post) this.post.setQuality(q);
@@ -518,7 +556,16 @@ class Game {
 
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
-    this.renderer.setSize(w, h, false);
+    if(this.renderer)this.renderer.setSize(w, h, false);
+    else this.light.resize(w,h,Math.min(window.devicePixelRatio||1,2)*(this.cockpit?.scale??1));
+    const sw=Math.min(Math.round(w*Math.min(devicePixelRatio||1,2)),2560);
+    const sh=Math.min(Math.round(h*Math.min(devicePixelRatio||1,2)),1600);
+    if(!this.backdrop||sw!==this.backdrop.width||sh!==this.backdrop.height){
+      this.backdrop=panorama(sw,sh,w<=h);
+      this.studioBackdrop.dispose();
+      this.studioBackdrop.image=this.backdrop;
+      this.studioBackdrop.needsUpdate=true;
+    }
     if (this.post) this.post.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -535,6 +582,13 @@ class Game {
     const inGame = name === 'none' || name === 'pause' || name === 'results';
     this.view = inGame && this.track ? 'track' : 'showroom';
     this.showroomShift = name === 'garage' ? 1.7 : 0;
+    if(this.view==='showroom'){
+      if(this.renderer)this.renderer.toneMappingExposure=ENVIRONMENTS.studio.exposure;
+      this.post?.setLook(ENVIRONMENTS.studio.look);
+    }else if(this.camera.view?.enabled){
+      this.camera.clearViewOffset();
+      this.camera.fov=60;this.camera.updateProjectionMatrix();
+    }
     if (this.view === 'showroom' && !this.showroomModel) this.showroomCar();
     if (this.view === 'showroom' && this.showroomModel && this.showroomSpecId !== this.state.current
       && (name === 'main' || name === 'tracks' || name === 'settings' || name === 'help')) {
@@ -587,32 +641,40 @@ class Game {
 
     const scene = this.view === 'showroom' ? this.showroom.scene : (this.world && this.world.scene);
     if (!scene) return;
+    if(this.light){
+      // A parked studio only needs redraws after a change or an orbit gesture.
+      if(this.view!=='showroom' || this.showroomDrag || !this.lastStudio || now-this.lastStudio>80 || this.lastStudioModel!==this.showroomModel){
+        this.light.render(this);
+        this.lastStudioModel=this.showroomModel;this.lastStudio=this.view==='showroom'?now:0;
+      }
+    }else{
+    if(this.view==='track'&&(this.mode==='driving'||this.mode==='countdown')){
+      this.probe.update(this.renderer,scene,this.vehicle,this.state.settings.quality,this.fpsAvg);
+    }
     if (this.post.renderPass.scene !== scene) this.post.setScene(scene, this.camera);
     this.post.update(dt, this.vehicle && this.mode !== 'menu' ? this.vehicle.speedKmh : 0, this.shake);
     this.post.reflections.setup(this.camera,this.view==='track'?this.vehicle:null,this.state.settings.quality);
     this.post.render();
+    }
 
     this.state.stats.playTime += dt;
   }
 
   updateShowroom(dt) {
-    if (!this.showroomDrag) this.showroomAngle += dt * 0.16;
-    if (this.showroomModel) this.showroomModel.rotation.y = this.showroomAngle;
-    const shiftOn = window.innerWidth > 1100 && this.showroomShift;
-    const r = shiftOn ? 8.6 : 7.4, h = shiftOn ? 2.2 : 1.95;
-    this.camera.position.set(Math.sin(0.62) * r, h, Math.cos(0.62) * r);
-    const look = this._look || (this._look = new THREE.Vector3());
-    look.set(0, 0.72, 0);
-    // Tallissa katsepiste siirretään vasemmalle, jolloin auto asettuu oikeaan reunaan
-    // eikä jää valikkopaneelin taakse.
-    const shift = shiftOn ? this.showroomShift : 0;
-    if (shift) {
-      const fwd = look.clone().sub(this.camera.position).normalize();
-      const right = fwd.clone().cross(new THREE.Vector3(0, 1, 0)).normalize();
-      look.addScaledVector(right, -shift);
-    }
-    this.camera.lookAt(look);
-    if (this.camera.fov !== 40) { this.camera.fov = 40; this.camera.updateProjectionMatrix(); }
+    this.showroomClock+=dt;
+    const orbit=this.showroomTurned?0:.19*Math.sin(this.showroomClock*.39);
+    if(this.showroomModel)this.showroomModel.rotation.y=this.showroomAngle+orbit;
+    const w=innerWidth,h=innerHeight,compact=w<=h;
+    const garage=w>1100&&this.showroomShift;
+    const centerX=garage?.817:compact?.5:.663;
+    const centerY=garage?.52:compact?.386:.568;
+    const width=Math.min(w*(garage?.34:compact?.85:.565),h*1.72);
+    const r=8.65;
+    this.camera.position.set(Math.sin(.62)*r,1.66,Math.cos(.62)*r);
+    this.camera.lookAt(0,.719,0);
+    const span=(this.showroomSpec?.body.length||4.78)*1.12;
+    this.camera.fov=2*Math.atan(h*span/(width*2*r))*180/Math.PI;
+    this.camera.setViewOffset(w,h,(.5-centerX)*w,(.5-centerY)*h,w,h);
   }
 
   updateDriving(dt, frozen) {
@@ -765,8 +827,8 @@ class Game {
     // Pystyasennossa vaakasuuntainen kuvakulma on kapea, joten kameraa vedetään
     // kauemmas - muuten auto täyttää puolet ruudusta eikä rataa näe.
     const narrow = Math.max(0, 1.25 - this.camera.aspect);
-    const dist = ((far ? 11 : 6.1) + speed * (far ? 0.075 : 0.052) + body.length * 0.3) * (1 + narrow * 0.55);
-    const height = (far ? 4.6 : 2.32) + speed * 0.008 + narrow * 0.7;
+    const dist = ((far ? 11 : 4.68) + speed * (far ? 0.075 : 0.039) + body.length * 0.273) * (1 + narrow * 0.55);
+    const height = (far ? 4.6 : 1.85) + speed * 0.009 + narrow * 0.7;
 
     const tx = v.x - dx * dist, tz = v.z - dz * dist;
     const ty = v.y + height;
@@ -784,9 +846,9 @@ class Game {
       this.camPos.z + (Math.random() - 0.5) * sh
     );
 
-    const lookAhead = far ? 3 : 5.5;
+    const lookAhead = far ? 3 : 4.85;
     const lx = v.x + dx * lookAhead, lz = v.z + dz * lookAhead;
-    const ly = v.y + 0.95;
+    const ly = v.y + (far?.95:.63);
     const lk = 1 - Math.exp(-9 * dt);
     this.camLook.x += (lx - this.camLook.x) * lk;
     this.camLook.y += (ly - this.camLook.y) * lk;
@@ -795,7 +857,7 @@ class Game {
     // Pieni kallistus driftin suuntaan tekee liikkeestä elävämmän.
     // sideSlip on peilatussa fysiikkakehyksessä, joten ruudulle päin merkki käännetään.
     this.camera.rotateZ(v.sideSlip * 0.05);
-    this.setFov((far ? 52 : 60) + Math.min(20, speed * 0.34));
+    this.setFov((far ? 52 : 53) + Math.min(21, speed * 0.35));
   }
 
   setFov(f) {

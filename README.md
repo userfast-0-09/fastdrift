@@ -1,10 +1,12 @@
 # Fastidrift
 
-**Versio 8** · Avaa ajossa **Auto** tai paina **V**. Sade kytkeytyy N:llä, pyyhkimet B:llä ja ajovalot L:llä. Katso [uudet toiminnot, laskentamallit ja testit](ENGINE.md). Alla olevat ajomittaukset ja tekniikan kuvaukset koskevat aiempaa versiota.
+**Versio 8.1** · Valitse **Sadeajo** ja ajat suoraan Los Angelesissa iltahämärässä. **Aja** avaa kaikki viisi rataa. Päävalikossa auto pyörii vetämällä. Avaa ajossa **Auto** tai paina **V**. Sade kytkeytyy N:llä, pyyhkimet B:llä ja ajovalot L:llä. Katso [uudet toiminnot, laskentamallit ja testit](ENGINE.md). Alla olevat ajomittaukset ja tekniikan kuvaukset koskevat aiempaa versiota.
 
 Selaimessa pyörivä driftipeli osoitteessa `/drift/`. Ei latauksia, ei asennusta,
 ei ulkoisia riippuvuuksia ajon aikana - Three.js on paketoitu mukaan ja kaikki
 tekstuurit, automallit ja äänet generoidaan koodista.
+
+Jos WebGL 2 puuttuu, peli käyttää automaattisesti kevyempää näkymää. Se piirtää samat kolmiulotteiset mallit suorittimella pienemmällä tarkkuudella. Korkea WebGL-laatu näyttää myös ympäristön heijastukset korissa ja laseissa, kun kuvataajuus ylittää 40 fps. Grafiikan lisätestit voi ajaa komennolla `node --test tests/visuals.mjs`.
 
 ## Pelin idea
 

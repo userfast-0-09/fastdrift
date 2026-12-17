@@ -2,8 +2,8 @@
 // UI ei tunne fysiikkaa - se lukee tallennustilaa ja kutsuu pelin metodeja.
 
 import { CARS, CAR_BY_ID, UPGRADES, UPGRADE_KEYS, upgradeCost, buildSpec, specStars, defaultTune } from './cars.js';
-import { TRACKS } from './tracks.js';
-import { Vehicle } from './vehicle.js';
+import { TRACKS } from './tracks.js?v=81';
+import { Vehicle } from './vehicle.js?v=8';
 import { ensureCarState, persist, resetSave } from './save.js';
 
 // Tallin suoritusarvot ajetaan oikealla fysiikalla, ei kaavalla: kiihdytysaika ja
@@ -119,6 +119,10 @@ export class UI {
   }
 
   bind() {
+    this.el('rainRun').addEventListener('click', () => {
+      this.game.audio.uiClick();
+      this.game.startRun('losangeles',true);
+    });
     document.querySelectorAll('[data-go]').forEach((b) => {
       b.addEventListener('click', () => { this.game.audio.uiClick(); this.show(b.dataset.go); });
     });
@@ -135,7 +139,7 @@ export class UI {
     this.el('btnResume').addEventListener('click', () => this.game.resume());
     this.el('btnRestart').addEventListener('click', () => this.game.restartRun());
     this.el('btnQuit').addEventListener('click', () => this.game.endRun(true));
-    this.el('btnAgain').addEventListener('click', () => this.game.startRun(this.game.lastTrackId));
+    this.el('btnAgain').addEventListener('click', () => this.game.startRun(this.game.lastTrackId,this.game.rainStart));
     this.el('btnToGarage').addEventListener('click', () => this.show('garage'));
     this.el('btnToMenu').addEventListener('click', () => this.show('main'));
   }
@@ -171,7 +175,7 @@ export class UI {
       <div><b>x${(s.bestCombo || 1).toFixed(1)}</b>PARAS KERROIN</div>
       <div><b>${this.state.owned.length}/${CARS.length}</b>AUTOA</div>`;
     const car = CAR_BY_ID[this.state.current];
-    this.el('carLabel').textContent = car ? `Valittuna: ${car.name}` : '';
+    this.el('carLabel').textContent = car ? car.name : '';
   }
 
   buildTracks() {

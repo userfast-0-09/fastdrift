@@ -1,4 +1,4 @@
-import {Reflections} from './reflections.js';
+import {Reflections} from './reflections.js?v=81';
 // Jälkikäsittely: hehku, värikorjaus, vinjetti ja nopeussumennus.
 //
 // Pino on RenderPass -> Bloom -> OutputPass -> Grade. Hehku lasketaan lineaarisessa

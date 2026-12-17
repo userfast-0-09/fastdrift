@@ -1,5 +1,5 @@
 import * as T from '../vendor/three.module.min.js';
-import {finish} from './finish.js';
+import {finish} from './finish.js?v=81';
 
 const ease = t => { t=Math.min(1,Math.max(0,t)); return t*t*(3-2*t); };
 
@@ -99,7 +99,7 @@ export function coachwork(shell,spec,shape,body,cabin,wing,paint,glass,trim,geos
       pole.rotation.z=.02;
       blades.push(wiper);
     }
-    box(shell,trim,0,H*.444,0,W*.76,H*.19,L*.80);
+    box(shell,trim,0,H*.385,0,W*.74,H*.115,L*.61);
     for(const mesh of wing) {
       const p=mesh.position.clone(); mesh.userData.stowed=p;
     }

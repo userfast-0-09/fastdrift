@@ -23,7 +23,7 @@ export const rainPass={
       gl_FragColor=base;
       if(dot(n,up)<.90 || abs(dot(up,p)-ground)>.55 || p.z< -75.) return;
       vec3 d=reflect(normalize(p),n);
-      float fresnel=.09+.51*pow(1.-clamp(dot(n,-normalize(p)),0.,1.),5.);
+      float fresnel=.19+.56*pow(1.-clamp(dot(n,-normalize(p)),0.,1.),5.);
       float prev=.0;
       for(int i=1;i<=16;i++) {
         float t=float(i)*(.115+float(i)*.055);

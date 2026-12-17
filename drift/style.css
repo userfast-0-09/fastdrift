@@ -51,21 +51,41 @@ html, body {
   to { opacity: 1; transform: none; }
 }
 
-.brand { margin-top: clamp(20px, 8vh, 90px); }
-.brand h1 {
-  margin: 0;
-  font-size: clamp(44px, 10vw, 108px);
-  font-weight: 900;
-  letter-spacing: -0.04em;
-  line-height: 0.92;
-  transform: skewX(-7deg);
-  text-shadow: 0 0 42px rgba(255, 46, 99, 0.35);
+/* Keep the selected car unobstructed. Drag the scene to rotate the car. */
+#screen-main {--lime:#d8ff43; padding:clamp(20px,5vh,60px) clamp(24px,5vw,110px) clamp(18px,4vh,58px);
+  pointer-events:none;justify-content:space-between;
+  background:linear-gradient(90deg,rgba(4,8,18,.94),rgba(4,9,20,.75) 19%,transparent 51%),
+      linear-gradient(180deg,#04091888,transparent 30%,transparent 70%,#060b15ee);}
+#screen-main button {pointer-events:auto}
+#screen-main button:focus-visible {outline:3px solid white;outline-offset:3px}
+#screen-main .mast,.balance,.brand {display:flex;align-items:center}
+#screen-main .mast {justify-content:space-between}
+.brand h1 {margin:0;color:white;font:1000 clamp(36px,5.25vw,100px)/1 Arial,Helvetica,sans-serif;
+  letter-spacing:-.072em;transform:skewX(-11deg);-webkit-text-stroke:.021em}
+.brand h1 span {color:var(--lime)}
+#screen-main .build {color:#ebf0fc;opacity:1;font:600 12px var(--mono);letter-spacing:0;border-left:1px solid #ffffff50;padding:3px 0 3px 14px;margin-left:20px}
+.balance {gap:18px}
+#renderMode {font-size:12px;color:#d0d5df}
+#screen-main .money {color:var(--lime);font:800 clamp(16px,1.4vw,27px) var(--mono)}
+#screen-main .money b {font:inherit;color:#fff}
+.main-nav {display:grid;gap:6px;width:clamp(235px,23vw,420px);pointer-events:auto}
+.main-nav button {display:flex;align-items:center;padding:0 22px;gap:16px;min-height:clamp(42px,6.1vh,70px);
+ font-size:clamp(15px,1.15vw,22px);font-weight:650;letter-spacing:.01em;text-align:left;
+ border-radius:4px;transition:background .16s,transform .16s}
+.main-nav svg {width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.main-nav button:not(.race) svg {color:#c3d3de}
+.main-nav button.race {background:var(--lime);color:#091115;justify-content:space-between;
+ font:italic 1000 clamp(26px,2.1vw,38px) Arial,sans-serif;letter-spacing:-.04em;
+ min-height:clamp(60px,8.5vh,98px);margin-bottom:4px;clip-path:polygon(0 0,100% 0,100% 73%,94% 100%,0 100%)}
+.main-nav button.race svg {width:34px;stroke-width:2.6}
+.main-nav .night-run {background:#121d30bb;border:1px solid #b1dbff59;min-height:clamp(62px,8.5vh,100px);margin-bottom:6px}
+.main-nav .night-run small {display:block;color:#b9c9de;font-size:.73em;font-weight:450;margin-top:3px}
+.main-nav button.night-run svg {color:#86d4ff}
+@media (hover:hover) {
+  .main-nav button:hover {background:#314057aa;transform:translateX(6px)}
+  .main-nav .race:hover {background:#eaff91}
+  #activeCar:hover {color:var(--lime)}
 }
-.brand h1 span { color: var(--accent); }
-.tagline { color: var(--muted); margin: 10px 0 0; font-size: clamp(13px, 1.6vw, 17px); max-width: 34ch; }
-
-.main-nav { display: flex; flex-direction: column; gap: 10px; margin-top: auto; max-width: 340px; }
-
 button {
   font-family: var(--sans);
   color: var(--text);
@@ -98,24 +118,12 @@ button {
 .big.ghost:hover { background: rgba(255, 255, 255, 0.1); }
 .big[disabled] { opacity: 0.4; cursor: not-allowed; filter: grayscale(0.7); }
 
-.stat-strip {
-  display: flex; flex-wrap: wrap; gap: 22px;
-  margin-top: 26px; padding-top: 18px;
-  border-top: 1px solid var(--line);
-  color: var(--muted); font-size: 12px; letter-spacing: 0.08em;
-}
-.stat-strip b { display: block; color: var(--text); font-family: var(--mono); font-size: 19px; letter-spacing: 0; }
-
-.menu-foot {
-  display: flex; justify-content: space-between; align-items: center;
-  margin-top: 14px; color: var(--muted); font-size: 13px;
-}
-/* Julkaistun version tunniste: kertoo yhdella vilkaisulla mika build on
-   ladattu, kun selain tarjoilee valimuistista vanhaa. */
-.build {
-  font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em;
-  color: var(--muted); opacity: 0.55;
-}
+.stat-strip {display:flex;align-items:center;gap:clamp(18px,3vw,64px);color:#b4becf;font:600 clamp(10px,.72vw,14px)/1.3 var(--sans);letter-spacing:.1em}
+.stat-strip b {display:block;color:var(--text);font:750 clamp(19px,1.55vw,34px)/1.65 var(--mono);letter-spacing:-.04em}
+.menu-foot {display:flex;justify-content:space-between;align-items:center;border-top:1px solid #f6f7ff38;padding-top:clamp(10px,2vh,28px)}
+#activeCar {padding:0 14px 0 0;text-align:right;border-right:3px solid var(--lime);font-weight:800;font-size:clamp(17px,1.5vw,26px)}
+#activeCar small {display:block;font:600 10px var(--sans);letter-spacing:.17em;color:#b4becf;margin-bottom:3px}
+#scene {touch-action:none}
 .money { font-family: var(--mono); color: var(--mint); letter-spacing: 0.04em; }
 .money b { font-size: 17px; }
 
@@ -595,3 +603,35 @@ kbd {
   #fdPanel dd {font-size:11px}
 }
 @media(pointer:coarse){#instruments kbd{display:none}}
+
+@media(max-aspect-ratio: 1/1) {
+  #screen-main {background:linear-gradient(180deg,#090e1b5c,transparent 18%,transparent 44%,#050913ee 65%,#050913);padding:4vh 5vw 3vh}
+  #screen-main .build {margin-left:10px;padding-left:9px;font-size:11px}
+  .balance {flex-direction:column-reverse;gap:3px;align-items:flex-end}
+  #renderMode {font-size:10px}
+  .brand h1 {font-size:8vw}
+  .main-nav {width:100%;margin-top:auto;grid-template-columns:repeat(6,1fr);gap:8px}
+  .main-nav button {grid-column:span 2;justify-content:center;padding:0 4px;gap:6px;min-height:clamp(42px,6dvh,60px);font-size:clamp(12px,3.8vw,20px)}
+  .main-nav button svg {width:18px}
+  .main-nav button.race,.main-nav .night-run {grid-column:span 3;padding:0 12px;margin:0;min-height:clamp(57px,8dvh,85px)}
+  .main-nav .night-run small {font-size:clamp(9px,2.55vw,13px)}
+  .main-nav button.race svg {width:24px}
+  .menu-foot {margin-top:2vh}
+  .stat-strip {gap:4vw;font-size:9px}
+  .stat-strip div:nth-child(n+3){display:none}
+  #activeCar {font-size:15px}
+}
+@media(max-height:550px) and (orientation:landscape) {
+  #screen-main {padding:3vh 4vw}
+  .brand h1 {font-size:clamp(28px,5vw,44px)}
+  .main-nav {gap:2px;width:29vw;min-width:190px}
+  .main-nav button {font-size:14px;min-height:9vh}
+  .main-nav button.race,.main-nav .night-run {min-height:13vh;margin-bottom:0}
+  .main-nav .night-run small {font-size:10px;margin-top:1px}
+  .menu-foot {padding-top:1vh}
+  .stat-strip {font-size:9px}
+  .stat-strip b {font-size:14px}
+  #activeCar {font-size:14px}
+}
+@media(max-width:540px) and (min-aspect-ratio:1/1){.stat-strip div:nth-child(n+3){display:none}}
+#hud:has(#fdPanel:not([hidden])) {z-index:3}

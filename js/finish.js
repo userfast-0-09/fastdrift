@@ -6,6 +6,8 @@ uniform vec4 fdFilm; // wet film, accumulated soil, salt, clock
 uniform vec4 fdFlow; // integrated movement in paint.xy and glass.zw coordinates
 uniform vec4 fdScreen; // wiper phase, glazing damage, height, width
 uniform vec4 fdWheels;
+uniform samplerCube fdLocalScene;
+uniform float fdReflection;
 float fdHash(vec2 p) {
   vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
   p3+=dot(p3,p3.yzx+33.33);
@@ -93,13 +95,26 @@ export function finish(paint, windows, spec) {
   const film = new T.Vector4(), flow = new T.Vector4(), screen = new T.Vector4(0,0,spec.body.height,spec.body.width);
   film.set(0,0,0,0);
   const axles = new T.Vector4(spec.wheelbase*.5,0,0,0);
+  const localScene={value:null},reflection={value:0};
+  paint.userData.localScene=localScene;
+  paint.userData.reflection=reflection;
   function patch(mat,isPaint) {
     mat.customProgramCacheKey=()=>isPaint?'fd-paint-8':'fd-glazing-8';
     mat.onBeforeCompile=s=>{
-      Object.assign(s.uniforms,{fdFilm:{value:film},fdFlow:{value:flow},fdScreen:{value:screen},fdWheels:{value:axles}});
+      Object.assign(s.uniforms,{fdLocalScene:localScene,fdReflection:reflection,fdFilm:{value:film},fdFlow:{value:flow},fdScreen:{value:screen},fdWheels:{value:axles}});
       s.vertexShader='varying vec3 fdPos;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nfdPos=position;');
       s.fragmentShader=surface+s.fragmentShader.replace('#include <clearcoat_normal_fragment_maps>',
         '#include <clearcoat_normal_fragment_maps>\n'+(isPaint?pigment:glass));
+      s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
+        if(fdReflection>0.){
+          vec3 localView=normalize(vViewPosition);
+          vec3 reflectedDir=inverseTransformDirection(reflect(-localView,normal),viewMatrix);
+          vec3 scenery=textureCube(fdLocalScene,reflectedDir).rgb;
+          float grazing=pow(1.-clamp(dot(localView,normal),0.,1.),4.);
+          float gain=${isPaint?'(.14+.34*grazing)*(1.-fdMask)*clamp(1.0-roughnessFactor,0.,1.)':'(.42+.40*grazing)'};
+          outgoingLight=mix(outgoingLight,scenery,gain*fdReflection);
+        }
+        #include <opaque_fragment>`);
       if(isPaint) s.fragmentShader=s.fragmentShader.replace('#include <lights_physical_fragment>',`#include <lights_physical_fragment>
         #ifdef USE_CLEARCOAT
         material.clearcoat*=1.-.94*fdMask;
@@ -193,7 +208,14 @@ export function atmosphere(scene,group,lights) {
       Object.assign(s.uniforms,uniforms);
       s.vertexShader='varying vec3 fdRoad;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nfdRoad=(modelMatrix*vec4(position,1.)).xyz;');
       s.fragmentShader=cloud+'varying vec3 fdRoad;\n'+s.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-        float puddle=fdAir.y*smoothstep(.05,.76,texture2D(fdDensity,fdRoad.xz*.00175).r+.25);
+        vec2 grains=texture2D(fdDensity,fdRoad.xz*.116).rr;
+        grains.y=texture2D(fdDensity,fdRoad.zx*.163+.45).r;
+        float fine=1.-smoothstep(6.,48.,length(vViewPosition));
+        float patchiness=texture2D(fdDensity,fdRoad.xz*.00175).r;
+        float puddle=fdAir.y*smoothstep(.04,.71,patchiness+.24);
+        normal=normalize(normal+mat3(viewMatrix)*vec3(grains.x-.5,0.,grains.y-.5)*fine*mix(.157,.023,puddle));
+        diffuseColor.rgb*=.91+.14*patchiness+fine*(grains.x-.5)*.24;
+        roughnessFactor=clamp(.65+.17*grains.y+.09*patchiness,.6,.93);
         diffuseColor.rgb*=1.-puddle*.46;
         roughnessFactor=mix(roughnessFactor,.095,puddle);
         metalnessFactor=mix(metalnessFactor,.21,puddle);
@@ -219,7 +241,7 @@ export function atmosphere(scene,group,lights) {
     update(dt,v,cam,quality){
       const wet=v.components.water;
       sky.position.copy(cam.position);sky.visible=quality!=='low';
-      air.set(v.elapsed,wet,sky.visible?(lights.env.sunIntensity>1?1:.13):0);
+      air.set(v.elapsed,wet,sky.visible?(lights.env.sunIntensity>2?1:.17):0);
       lights.sun.intensity=lights.env.sunIntensity*(1-.46*wet);
       lights.hemi.intensity=lights.env.ambientIntensity*(1-.21*wet);
       rain.visible=!!v.rain;
@@ -236,4 +258,42 @@ export function atmosphere(scene,group,lights) {
     },
     dispose(){field.dispose();geo.dispose();rain.material.dispose();sky.geometry.dispose();sky.material.dispose();scene.remove(rain,sky);}
   };
+}
+
+// A single face per update spreads the work over multiple frames. The body
+// is hidden from the capture, preventing a feedback loop on the cube texture.
+export class StreetProbe {
+  constructor(renderer,model){
+    this.target=new T.WebGLCubeRenderTarget(96,{generateMipmaps:false,minFilter:T.LinearFilter});
+    this.camera=new T.CubeCamera(.35,165,this.target);
+    this.camera.coordinateSystem=renderer.coordinateSystem;
+    this.camera.updateCoordinateSystem();
+    this.counter=0;this.next=0;this.model=model;
+    this.slot=model.userData.paintMat.userData;
+    this.slot.localScene.value=this.target.texture;
+  }
+  update(renderer,scene,vehicle,quality,fps){
+    const active=quality==='high'&&fps>40;
+    this.slot.reflection.value=active&&this.counter>=6?1:0;
+    if(!active||vehicle.elapsed<this.next)return;
+    const c=this.camera,shadow=renderer.shadowMap,wasAuto=shadow.autoUpdate;
+    const oldTarget=renderer.getRenderTarget(),visible=this.model.visible;
+    c.position.set(vehicle.x,vehicle.y+1.12,vehicle.z);
+    c.updateMatrixWorld(true);
+    try{
+      this.model.visible=false;
+      shadow.autoUpdate=false;
+      const face=this.counter%6;
+      renderer.setRenderTarget(this.target,face);
+      renderer.render(scene,c.children[face]);
+      this.counter++;
+      this.next=vehicle.elapsed+(vehicle.speed<1&&this.counter>=6?.09:.015);
+    }finally{
+      renderer.setRenderTarget(oldTarget);
+      this.model.visible=visible;
+      shadow.autoUpdate=wasAuto;
+    }
+  }
+  reset(){this.next=0;this.counter=0;this.slot.reflection.value=0;}
+  dispose(){this.slot.localScene.value=null;this.target.dispose();}
 }
